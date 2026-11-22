@@ -98,6 +98,7 @@ type Meta struct {
 	Approvals map[string]string `json:"approvals,omitempty"`
 	// ClaudeSession is Claude Code's own id for this conversation, which resuming continues.
 	ClaudeSession string `json:"claudeSession,omitempty"`
+	CodexThread   string `json:"codexThread,omitempty"`
 	// EngineSeen is, per outside engine, how many root messages it has seen: what it is told on
 	// coming back is only what came after (the TypeScript record's engineSeen).
 	EngineSeen map[string]int `json:"engineSeen,omitempty"`

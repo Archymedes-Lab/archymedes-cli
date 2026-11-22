@@ -47,7 +47,7 @@ pseudo-terminal coverage. Keep these foundations.
    provider for real latency, add an approval-latency journey, and record it per CI platform. The
    stub numbers are an Archymedes-only regression signal, not a comparison against other tools;
    the bundled 91/100 `reliability/latest.json` is a dated single-model six-case report and names
-   a provider (`circuitnotion`) this build no longer ships.
+   a provider this build no longer ships.
 2. **Unify task state across surfaces.** _Started._ The seam is open: `session-inspect.ts` holds
    the first two handlers lifted out of the REPL loop (`/task`, `/todos`) as pure functions over an
    explicit `InspectContext` snapshot — no closure state, no output, no side effects. The two

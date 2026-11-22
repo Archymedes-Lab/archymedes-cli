@@ -9,8 +9,8 @@ import { createStreamDeadline, streamTimeoutsFor } from "./stream-deadline";
 /**
  * OpenAI adapter for the agent loop.
  *
- * Shares its wire handling with the CircuitNotion adapter through `openai-compatible`, because they
- * speak the same Chat Completions protocol — the difference is the endpoint and the headers, not
+ * Shares its wire handling with the other OpenAI-compatible adapters through `openai-compatible`,
+ * because they speak the same Chat Completions protocol — the difference is the endpoint and the headers, not
  * the message shape. Two copies of that translation is two places for a tool-call bug to hide.
  */
 
@@ -81,7 +81,7 @@ export class OpenAIAgentTurnProvider implements AgentTurnProvider {
       // The documented routing hint for prompt caching, and the replacement for the deprecated
       // `user` field. Stable for the whole session, which is what makes it useful: cached prefixes
       // are routed by this key, and a per-request value would scatter them across shards and hit
-      // nothing. The sibling CircuitNotion adapter has always sent one; this path had not.
+      // nothing. This path had not sent one before.
       // Sent only where the vendor documents it; see `chat-dialects`.
       ...(dialect.promptCacheKey ? { prompt_cache_key: request.safetyIdentifier } : {}),
       // Effort is only sent when the caller asked for one and the model accepts the field.

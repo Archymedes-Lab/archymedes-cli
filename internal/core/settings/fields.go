@@ -135,7 +135,7 @@ var resumeChoices = []Choice{
 
 var engineChoices = []Choice{
 	{"go", "Go — Friday's engine: background sub-agents, steering, restart-safe sessions (default)"},
-	{"ts", "TypeScript — the earlier engine: Codex, sandboxes, /undo, /cost, /review"},
+	{"ts", "TypeScript — the earlier engine: sandboxes, /undo, /cost, /review"},
 }
 
 var autosaveChoices = []Choice{

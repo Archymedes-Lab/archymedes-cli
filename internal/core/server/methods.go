@@ -16,6 +16,7 @@ import (
 	"github.com/chrisnkuno/friday-cli/internal/core/advise"
 	"github.com/chrisnkuno/friday-cli/internal/core/agents"
 	"github.com/chrisnkuno/friday-cli/internal/core/claude"
+	"github.com/chrisnkuno/friday-cli/internal/core/codex"
 	"github.com/chrisnkuno/friday-cli/internal/core/gate"
 	"github.com/chrisnkuno/friday-cli/internal/core/llm"
 	"github.com/chrisnkuno/friday-cli/internal/core/loop"
@@ -36,6 +37,7 @@ type session struct {
 	server *Server
 
 	mu     sync.Mutex
+	codex  *codex.Session
 	claude *claude.Session // set while the person's Claude Code runs the session (claude.go)
 }
 
@@ -168,6 +170,14 @@ func (s *Server) newSession(ctx context.Context, params json.RawMessage, resume 
 		}
 		sess.claude = c
 	}
+	if sel.Provider.Kind == llm.KindCodex {
+		c, err := s.openCodex(ctx, sess, sel.Model)
+		if err != nil {
+			core.Close()
+			return nil, errorf(codeInvalidRequest, "%s", err.Error())
+		}
+		sess.codex = c
+	}
 	s.sessMu.Lock()
 	if s.closing {
 		// The client left while this session opened: nothing will ever close it but us.
@@ -235,6 +245,9 @@ func (s *Server) info(sess *session) map[string]any {
 	if c := sess.outside(); c != nil {
 		sel.Model = c.Model()
 	}
+	if c := sess.codexOutside(); c != nil {
+		sel.Model = c.Model()
+	}
 	info := map[string]any{
 		"sessionId": sess.id, "provider": sel.Provider.ID, "providerLabel": sel.Provider.Label, "model": sel.Model,
 		"mode": string(sess.core.Mode()), "root": sess.cwd, "workspace": "local", "workspaceLabel": "this computer", "engine": "go",
@@ -242,7 +255,7 @@ func (s *Server) info(sess *session) map[string]any {
 	if profile := sess.env.Get("ARCHYMEDES_PROFILE"); profile != "" {
 		info["profile"] = profile
 	}
-	if sess.outside() == nil {
+	if !sel.Provider.Outside() {
 		// The window compaction measures against, so the status line's % is the one that matters;
 		// contextKnown is false when it is the assumed default rather than ARCHYMEDES_CONTEXT_LIMIT.
 		info["contextLimit"] = llm.ContextLimit(sess.env)
@@ -343,6 +356,8 @@ func (s *Server) prompt(ctx context.Context, p acceptedPrompt) (any, error) {
 	var result loop.Result
 	if c := p.sess.outside(); c != nil {
 		result = s.claudeTurn(ctx, p, c)
+	} else if c := p.sess.codexOutside(); c != nil {
+		result = s.codexTurn(ctx, p, c)
 	} else {
 		result = p.sess.core.Prompt(ctx, p.accepted, p.text, p.files...)
 	}
@@ -441,6 +456,9 @@ func (s *Server) setMode(params json.RawMessage) (any, error) {
 		return nil, errorf(codeInvalidParams, "no mode %q; modes are %s", p.ModeID, strings.Join(modeIDs, ", "))
 	}
 	sess.core.SetMode(mode)
+	if c := sess.codexOutside(); c != nil {
+		_ = c.SetMode(context.Background(), mode)
+	}
 	if c := sess.outside(); c != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -479,6 +497,9 @@ func (s *Server) steer(params json.RawMessage) (any, error) {
 	if c := sess.outside(); c != nil {
 		return map[string]any{"accepted": c.Steer(p.Text)}, nil
 	}
+	if c := sess.codexOutside(); c != nil {
+		return map[string]any{"accepted": c.Steer(p.Text)}, nil
+	}
 	return map[string]any{"accepted": sess.core.Steer(p.Text)}, nil
 }
 
@@ -496,7 +517,18 @@ func (s *Server) setModel(ctx context.Context, params json.RawMessage) (any, err
 	current := sess.core.Models().Selection()
 	onClaude := current.Provider.Kind == llm.KindClaudeCode
 	toClaude := strings.EqualFold(p.Provider, claude.Provider) || (p.Provider == "" && onClaude)
+	onCodex := current.Provider.Kind == llm.KindCodex
+	toCodex := strings.EqualFold(p.Provider, codex.Provider) || (p.Provider == "" && onCodex)
 	switch {
+	case toCodex && onCodex:
+		if c := sess.codexOutside(); c != nil {
+			if err := c.SetModel(ctx, p.Model); err != nil {
+				return nil, errorf(codeInvalidRequest, "%s", err.Error())
+			}
+		}
+		if err := sess.core.SetModel(ctx, firstNonEmpty(p.Model, "default")); err != nil {
+			return nil, errorf(codeInternal, "%s", err.Error())
+		}
 	case toClaude && onClaude:
 		if c := sess.outside(); c != nil {
 			if err := c.SetModel(ctx, p.Model); err != nil {
@@ -531,11 +563,25 @@ func (s *Server) setModel(ctx context.Context, params json.RawMessage) (any, err
 				return nil, errorf(codeInvalidRequest, "%s", err.Error())
 			}
 		}
+		var nextCodex *codex.Session
+		if toCodex {
+			if nextCodex, err = s.openCodex(ctx, sess, sel.Model); err != nil {
+				return nil, errorf(codeInvalidRequest, "%s", err.Error())
+			}
+		}
 		if err := sess.core.UseModels(models); err != nil {
+			if nextCodex != nil {
+				nextCodex.Close()
+			}
 			if next != nil {
 				next.Close()
 			}
 			return nil, errorf(codeInternal, "%s", err.Error())
+		}
+		previousCodex := sess.codexOutside()
+		sess.setCodexOutside(nextCodex)
+		if previousCodex != nil {
+			previousCodex.Close()
 		}
 		previous := sess.outside()
 		sess.setOutside(next)
@@ -576,6 +622,9 @@ func (s *Server) command(params json.RawMessage) (any, error) {
 		return nil, errorf(codeInvalidParams, "no session %s", p.SessionID)
 	}
 	if c := sess.outside(); c != nil && !eitherEngine[p.Command] {
+		return c.Command(p.Command, p.Argument), nil
+	}
+	if c := sess.codexOutside(); c != nil {
 		return c.Command(p.Command, p.Argument), nil
 	}
 	if c, ok := sessionCommandByName[p.Command]; ok {

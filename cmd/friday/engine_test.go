@@ -413,7 +413,7 @@ func TestTheGoEngineIsTheDefaultAndTheTypeScriptOneTakesWhatOnlyItCanDo(t *testi
 		{"money budget", with(func(f *engineFacts) { f.args = []string{"--budget", "5"} }), false, "--budget"},
 		{"Claude Code remembered stays on Go", with(func(f *engineFacts) { f.env = llm.Env{"ARCHYMEDES_PROVIDER": "claude"} }), true, ""},
 		{"Claude Code asked for stays on Go", with(func(f *engineFacts) { f.args = []string{"--provider", "claude"} }), true, ""},
-		{"Codex asked for", with(func(f *engineFacts) { f.args = []string{"--provider", "codex"} }), false, "Codex"},
+		{"Codex asked for", with(func(f *engineFacts) { f.args = []string{"--provider", "codex"} }), true, ""},
 		{"Archymedes Cloud", with(func(f *engineFacts) {
 			f.env = llm.Env{"ARCHYMEDES_CLOUD_TOKEN": "t", "ARCHYMEDES_CLOUD_BASE_URL": "u"}
 			f.args = []string{"--provider", "archymedes-cloud"}

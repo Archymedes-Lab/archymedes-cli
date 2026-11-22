@@ -37,6 +37,9 @@ func (sess *session) setOutside(c *claude.Session) {
 // close stops the session, and Claude Code with it.
 func (sess *session) close() {
 	sess.core.Close()
+	if c := sess.codexOutside(); c != nil {
+		c.Close()
+	}
 	if c := sess.outside(); c != nil {
 		c.Close()
 	}

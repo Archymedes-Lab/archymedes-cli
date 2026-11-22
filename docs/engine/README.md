@@ -63,7 +63,6 @@ Friday decides once, when it starts, in this order:
 
 | The session… | Because |
 | --- | --- |
-| runs on Codex (your own subscription) | it is an engine of its own, driven by the TypeScript engine |
 | uses Archymedes Cloud | its routed provider is not in the Go engine yet |
 | uses keyless free mode through a free gateway | the gateway client is not in the Go engine yet (free mode with your own `OPENROUTER_API_KEY` runs on Go) |
 | asks for `--sandbox docker` or `--sandbox e2b` | the Go engine runs on this computer only |
@@ -71,6 +70,12 @@ Friday decides once, when it starts, in this order:
 | resumes a session the TypeScript engine wrote | each engine reads its own sessions |
 
 If the TypeScript agent is not installed, the Go engine always runs.
+
+Codex runs on the Go engine through your installed `codex app-server`. Choose Codex in the model
+picker or Providers, or start with `--provider codex`. Replies, tool activity, approvals, steering,
+and cancellation use Friday’s interface. Saved sessions resume the same Codex thread; switching
+providers keeps the conversation. Codex owns its sandbox and tools. `/tools`, `/cost`, and `/todos`
+are available; other session commands report their availability.
 
 Claude Code runs on the Go engine. Choose Claude in the model picker (F5) or Providers, or start
 with `--provider claude`, and the Go engine drives your own Claude Code on your Claude plan. Its
@@ -86,7 +91,7 @@ engine ([From a script](USER_GUIDE.md#from-a-script)). `friday doctor`, `update`
 These are on the TypeScript engine only. A command that is not there says so, and tells you how to
 switch:
 
-- Codex as an engine (it moves to the TypeScript engine on its own); keyless free mode
+- Keyless free mode
 - `/review`, `/fork`, goals, `/context`, `/memory`
 - Jev's turn verdicts, defender's knowledge index (`query_defensive_brain`), web search and fetch,
   `start_application`

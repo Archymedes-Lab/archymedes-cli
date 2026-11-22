@@ -1,6 +1,6 @@
 // Package codex is the person's own Codex CLI as Friday sees it before a session: where it is,
 // whether it is signed in, and its row in Providers (ported from engines/codex/backend.ts,
-// WS-50.3). Running a session on Codex is still the TypeScript engine's until WS-50.8.
+// WS-50.3). Sessions run through the local app-server protocol.
 package codex
 
 import (
@@ -185,4 +185,12 @@ func Note(auth Auth) string {
 }
 
 // Models are Codex's models as Friday offers them before a session has asked Codex: its default.
-func Models() []string { return []string{"default"} }
+var modelMu sync.Mutex
+var learned []string
+
+func learn(models []string) { modelMu.Lock(); learned = models; modelMu.Unlock() }
+func Models() []string {
+	modelMu.Lock()
+	defer modelMu.Unlock()
+	return append([]string{"default"}, learned...)
+}

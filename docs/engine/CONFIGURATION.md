@@ -72,7 +72,7 @@ ready one in this order:
 | OpenAI-compatible | `openai-compatible` | `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_BASE_URL` | `gpt-4o-mini` | Chat Completions at your address |
 | Free models | `free` / `--free` | `OPENROUTER_API_KEY` | `openrouter/free` | OpenRouter, free models only |
 | Claude Code | `claude` | your own `claude` sign-in | `default` (Claude Code's choice) | your own Claude Code, driven over its stream-JSON protocol; see [Claude Code](#claude-code) |
-| Codex | `codex` | your own `codex` sign-in | — | TypeScript engine only |
+| Codex | `codex` | your own `codex` sign-in | — | local Codex app-server |
 
 Each provider's settings share a prefix: the id in capitals with `-` as `_` (`openai-compatible` →
 `OPENAI_COMPATIBLE`, `free` → `FREE`, so free mode's model is `FREE_MODEL`).
@@ -104,8 +104,8 @@ its settings file for other providers. It needs no key of its own: it is signed 
 
 ## Codex
 
-Codex sessions run on the TypeScript engine until it is ported (WS-50.8); Providers and the model
-list show Codex on either engine.
+Codex sessions run directly on the Go engine through the installed `codex app-server`.
+Sign in with `codex login` or through Providers; Friday uses Codex’s own authentication.
 
 | Variable | Default | Does |
 | --- | --- | --- |

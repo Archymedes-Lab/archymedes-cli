@@ -31,6 +31,7 @@ const (
 	// KindClaudeCode is the person's own Claude Code, run as an engine of its own
 	// (internal/core/claude): it has no key and no model to open, only a program to drive.
 	KindClaudeCode Kind = "claude-code"
+	KindCodex      Kind = "codex"
 	// KindUnsupported is a provider only the TypeScript engine can open yet.
 	KindUnsupported Kind = ""
 )
@@ -71,8 +72,17 @@ var Providers = []Provider{
 // "default" is Claude Code's own choice of model.
 var ClaudeCode = Provider{ID: "claude", Label: "Claude (your subscription)", DefaultModel: "default", Kind: KindClaudeCode}
 
+// Codex is the local Codex app-server, selected explicitly rather than by API key.
+var Codex = Provider{ID: "codex", Label: "Codex (your ChatGPT plan)", DefaultModel: "default", Kind: KindCodex}
+
+// Outside reports whether the provider owns its model and tool loop.
+func (p Provider) Outside() bool { return p.Kind == KindClaudeCode || p.Kind == KindCodex }
+
 // Lookup finds a provider by id.
 func Lookup(id string) (Provider, bool) {
+	if strings.EqualFold(id, Codex.ID) {
+		return Codex, true
+	}
 	if strings.EqualFold(id, ClaudeCode.ID) {
 		return ClaudeCode, true
 	}
@@ -195,9 +205,6 @@ func Resolve(env Env, provider, model string) (Selection, error) {
 	switch {
 	case provider != "":
 		p, ok := Lookup(provider)
-		if !ok && strings.EqualFold(provider, "codex") {
-			return Selection{}, fmt.Errorf("Codex runs on the TypeScript engine: set Settings → Engine to TypeScript (or ARCHYMEDES_ENGINE=ts) and start a new session")
-		}
 		if !ok {
 			ids := make([]string, len(Providers))
 			for i, p := range Providers {
@@ -223,7 +230,7 @@ func Resolve(env Env, provider, model string) (Selection, error) {
 		return Selection{}, fmt.Errorf("%s is not available in the Go engine yet; set Settings → Engine to TypeScript (or ARCHYMEDES_ENGINE=ts)", spec.Label)
 	}
 	chosen := firstNonEmpty(model, env.Get(spec.Prefix()+"_MODEL"), spec.DefaultModel)
-	if spec.Kind == KindClaudeCode {
+	if spec.Outside() {
 		return Selection{Provider: spec, Model: chosen, Small: chosen}, nil // Claude Code picks its own small model
 	}
 	if spec.ID == "free" && !IsFreeModel(chosen) {

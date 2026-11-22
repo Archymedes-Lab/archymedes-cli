@@ -5,7 +5,7 @@ import { parseRoutingReceipt } from "./routing-receipt";
 /**
  * The Chat Completions wire format, shared by every OpenAI-compatible provider.
  *
- * CircuitNotion and OpenAI speak the same protocol; only the endpoint and headers differ. Keeping
+ * These providers speak the same protocol as OpenAI; only the endpoint and headers differ. Keeping
  * one translation means a tool-call parsing fix lands for both, instead of being fixed in the
  * adapter someone happened to be debugging.
  */

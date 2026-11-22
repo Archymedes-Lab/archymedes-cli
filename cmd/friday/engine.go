@@ -47,10 +47,6 @@ type engineFacts struct {
 	goSession   func(id string) bool // a session with this id was written by the Go engine
 }
 
-// outsideEngines are providers that are someone's own installed agent and that only the TypeScript
-// engine drives. Claude Code is not one of them: the Go engine drives it itself (internal/core/claude).
-var outsideEngines = map[string]string{"codex": "Codex"}
-
 // chooseEngine applies the rule: an explicit choice wins; otherwise the Go engine, unless this
 // session needs what only the TypeScript engine has (and that engine is installed).
 func chooseEngine(f engineFacts) (engineChoice, error) {
@@ -73,10 +69,6 @@ func chooseEngine(f engineFacts) (engineChoice, error) {
 	}
 	if id := f.resume; id != "" && id != "latest" && !f.goSession(id) && f.tsSession(id) {
 		return ts("session " + id + " was written by the TypeScript engine")
-	}
-	provider := firstNonEmpty(opts.Provider, f.env.Get("ARCHYMEDES_PROVIDER"))
-	if name, ok := outsideEngines[strings.ToLower(provider)]; ok {
-		return ts(name + " runs on the TypeScript engine")
 	}
 	if _, err := llm.Resolve(f.env, opts.Provider, opts.Model); err != nil {
 		switch {

@@ -15,6 +15,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/chrisnkuno/friday-cli/internal/core/claude/claudetest"
+	"github.com/chrisnkuno/friday-cli/internal/core/codex/codextest"
 	"github.com/chrisnkuno/friday-cli/internal/core/llm"
 	"github.com/chrisnkuno/friday-cli/internal/core/thread"
 )
@@ -28,6 +29,10 @@ func jsonString(s string) string {
 }
 
 func TestMain(m *testing.M) {
+	if codextest.Active() {
+		codextest.Main()
+		return
+	}
 	if claudetest.Active() {
 		claudetest.Main()
 		return

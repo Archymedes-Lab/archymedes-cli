@@ -78,7 +78,7 @@ func TestClaudeAndCodexInTheModelList(t *testing.T) {
 		}
 	}
 	joined := strings.Join(order, ",")
-	if !regexp.MustCompile(`^groq,ollama,(claude,)+anthropic,.*,free,codex$`).MatchString(joined) {
+	if !regexp.MustCompile(`^groq,ollama,(claude,)+anthropic,.*,free(,codex)+$`).MatchString(joined) {
 		t.Fatalf("order %s", joined)
 	}
 	last := got["unconfigured"].([]any)

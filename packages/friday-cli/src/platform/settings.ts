@@ -85,7 +85,7 @@ const TELEMETRY_CHOICES: readonly SettingChoice[] = [
 // sandbox, Archymedes Cloud, keyless free mode).
 const ENGINE_CHOICES: readonly SettingChoice[] = [
   { value: "go", label: "Go — Friday's engine: background sub-agents, steering, restart-safe sessions (default)" },
-  { value: "ts", label: "TypeScript — the earlier engine: Codex, sandboxes, /undo, /cost, /review" },
+  { value: "ts", label: "TypeScript — the earlier engine: sandboxes, /undo, /cost, /review" },
 ];
 
 const TEST_FIRST_CHOICES: readonly SettingChoice[] = [

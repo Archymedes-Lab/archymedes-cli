@@ -653,8 +653,7 @@ is always a free one.
 
 `/model <name>` switches the main model mid-session, and the conversation carries on; F5 lists
 every model you can switch to. Switching to another provider works too (`/model` lists them),
-Claude included (see [Claude Code](#claude-code)), except to Codex, which runs on the TypeScript
-engine.
+Claude (see [Claude Code](#claude-code)) and Codex included. Both run directly on the Go engine.
 
 Friday remembers the model you last switched to. The next session, today or after a restart,
 starts on it: the switch saves the provider as **Default provider** and the model as that provider's
