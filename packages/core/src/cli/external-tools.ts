@@ -2,6 +2,7 @@ import type { ArchymedesWorkspace } from "./backends";
 import { HOOKS_DIRECTORY, HookRegistry, type HookSource } from "../hooks";
 import { discoverMcpServers, McpConnection, McpToolProvider } from "../mcp";
 import { discoverPlugins } from "./plugins";
+import { defaultMcpServers } from "./shared-context";
 import { SkillToolProvider, SKILLS_DIRECTORY } from "../skills";
 import type { ToolProvider } from "./tool-providers";
 
@@ -45,12 +46,21 @@ export type McpServerStatus = {
   error?: string;
 };
 
-export async function loadLocalExternalTooling(workspace: ArchymedesWorkspace): Promise<LocalExternalTooling> {
+export async function loadLocalExternalTooling(
+  workspace: ArchymedesWorkspace,
+  environment: Record<string, string | undefined> = process.env,
+): Promise<LocalExternalTooling> {
   const providers: ToolProvider[] = [new SkillToolProvider(IMPLICIT_SKILL_PROVIDER_ID, SKILLS_DIRECTORY, workspace)];
   const hookSources: HookSource[] = [HOOKS_DIRECTORY];
   const connections: McpConnection[] = [];
 
-  for (const serverConfig of await discoverMcpServers(workspace)) {
+  // Built-in servers first (today: the shared context layer, `ctx`, when a key is configured). A
+  // project that declares a server with the same id in `.archymedes/mcp.json` replaces the default —
+  // the repository's own declaration is the more specific one.
+  const declared = await discoverMcpServers(workspace);
+  const declaredIds = new Set(declared.map((server) => server.id));
+  const defaults = (await defaultMcpServers(environment).catch(() => [])).filter((server) => !declaredIds.has(server.id));
+  for (const serverConfig of [...defaults, ...declared]) {
     const connection = new McpConnection(serverConfig);
     connections.push(connection);
     providers.push(new McpToolProvider(connection, serverConfig.id));

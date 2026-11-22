@@ -35,6 +35,7 @@ import {
   type StandingConstraints,
 } from "./session";
 import { loadLocalExternalTooling, type LocalExternalTooling } from "./external-tools";
+import { loadSharedContextConfig, SharedContextSync, sharedContextCarriedKey } from "./shared-context";
 import { loadCommandRules } from "./command-rules";
 import { commandSandboxFor } from "./os-sandbox";
 import { goalJudgePrompt, parseGoalVerdict, type GoalVerdict } from "./goal";
@@ -264,6 +265,12 @@ export class ArchymedesAgent {
   private messages: AgentMessage[] = [];
   /** Memory already carried by this transcript; incremental recall prevents quadratic repetition. */
   private readonly recalledMemoryKeys = new Set<string>();
+  /**
+   * The shared context layer (ctx-engine), refreshed in the background. `undefined` until first
+   * looked up, `null` when it is not configured. Its attached versions are recorded in
+   * `recalledMemoryKeys` too: both sets mean "context this transcript already carries".
+   */
+  private sharedContext: Promise<SharedContextSync | null> | undefined;
   /**
    * The request that opened this session, kept whole.
    *
@@ -623,10 +630,21 @@ export class ArchymedesAgent {
     // Kills any MCP server process this session actually started. A tooling load that never
     // happened (no turn was ever sent) is `null`, and disposing nothing is correct.
     await tooling?.dispose();
+    (await this.sharedContext)?.stop();
     await this.defenderBrain.close();
     // Clean up orphaned recovery files from crashed processes that never resumed.
     // Best-effort: a failure here must not prevent disposal from completing.
     await this.recovery.cleanupOrphaned(this.options.root).catch(() => undefined);
+  }
+
+  private loadSharedContext(): Promise<SharedContextSync | null> {
+    this.sharedContext ??= loadSharedContextConfig(process.env).then((config) => {
+      if (!config) return null;
+      const sync = new SharedContextSync(config);
+      sync.start();
+      return sync;
+    }).catch(() => null);
+    return this.sharedContext;
   }
 
   private loadExternalTooling(): Promise<LocalExternalTooling | undefined> {
@@ -969,10 +987,22 @@ export class ArchymedesAgent {
        */
       const systemPrompt = buildArchymedesSystemPrompt(this.context, this.options.mode, scoped.map((tool) => tool.name), this.workspace, await this.loadEnvironment(), { lean: tokenSaver, testFirst: this.testFirst(this.options.mode) });
       const memoryBlock = memoryPromptBlock(recalled);
+      /**
+       * Shared project context, attached like memory: to the turn, never the cached system prompt,
+       * and only when its version changed since this transcript last carried it — an unchanged
+       * context is already in the conversation, and re-sending it would bill the same paragraph
+       * every turn. A refresh that fails falls back to the last good copy; no copy means no block.
+       */
+      const shared = await (await this.loadSharedContext())?.current().catch(() => null);
+      let sharedBlock = "";
+      if (shared && !this.recalledMemoryKeys.has(sharedContextCarriedKey(shared))) {
+        sharedBlock = shared.block;
+        this.recalledMemoryKeys.add(sharedContextCarriedKey(shared));
+      }
       const attached = await attachMentionedImages(this.workspace, objective);
       const requested = objectiveWithImageProblems(objective, attached.problems);
       const changedNote = await this.filesChangedNote();
-      const turnObjective = [memoryBlock, changedNote, requested].filter(Boolean).join("\n\n");
+      const turnObjective = [sharedBlock, memoryBlock, changedNote, requested].filter(Boolean).join("\n\n");
 
       // Snapshot before the agent can touch anything, so `/undo` returns to the state the user saw
       // when they typed. Taken per turn rather than per tool call: a turn is the unit a person

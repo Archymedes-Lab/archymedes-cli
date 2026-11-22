@@ -37,6 +37,34 @@ async function writeHook(directory: string, fileName: string, body: string): Pro
 }
 
 describe("loadLocalExternalTooling", () => {
+  it("adds the shared context server (ctx) by default when a key is configured, and lets the project override it", async () => {
+    const key = "ctxk_abababababab_" + "x".repeat(43);
+    const environment = { ARCHYMEDES_CONFIG_DIR: path.join(root, ".no-user-config"), FRIDAY_CTX_KEY: key };
+    const withDefault = await loadLocalExternalTooling(new LocalWorkspace(root), environment);
+    try {
+      expect(withDefault.providers.map((provider) => provider.id)).toEqual(["local-skills", "ctx"]);
+    } finally {
+      await withDefault.dispose();
+    }
+    // Off without a key: nothing is added.
+    const off = await loadLocalExternalTooling(new LocalWorkspace(root), { ARCHYMEDES_CONFIG_DIR: path.join(root, ".no-user-config") });
+    try {
+      expect(off.providers.map((provider) => provider.id)).toEqual(["local-skills"]);
+    } finally {
+      await off.dispose();
+    }
+    // A project entry with the same id wins over the default.
+    await fs.mkdir(path.join(root, ".archymedes"), { recursive: true });
+    await fs.writeFile(path.join(root, ".archymedes/mcp.json"), JSON.stringify({ servers: [{ id: "ctx", url: "http://localhost:1/mcp" }] }));
+    const overridden = await loadLocalExternalTooling(new LocalWorkspace(root), environment);
+    try {
+      const statuses = await overridden.mcpServers();
+      expect(statuses.map((status) => status.id)).toEqual(["ctx"]);
+    } finally {
+      await overridden.dispose();
+    }
+  });
+
   it("returns a working, empty assembly for a project with no .archymedes directory at all", async () => {
     const tooling = await loadLocalExternalTooling(new LocalWorkspace(root));
     try {
