@@ -56,9 +56,9 @@ code.
 ## Publish
 
 Reuse the Linux CI artifact from the successful release commit. It contains the six platform
-packages and the CLI archive that passed the clean-install check. From this checkout at that commit,
-run the staging command with the extracted artifact directory. Omit the path when the verified
-outputs are already in `artifacts/`.
+packages and the CLI archive that passed the clean-install check. On Linux, run the staging command
+from this checkout with the extracted artifact directory. Omit the path when the verified outputs
+are already in `artifacts/`.
 
 ```bash
 bun run release:stage /path/to/extracted-artifact

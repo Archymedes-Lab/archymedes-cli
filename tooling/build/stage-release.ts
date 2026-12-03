@@ -1,23 +1,27 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { TARGETS, packageName } from "./build-go";
 
-const root = path.resolve(import.meta.dir, "../..");
+const root = fileURLToPath(new URL("../../", import.meta.url));
 const artifacts = path.resolve(process.argv[2] ?? path.join(root, "artifacts"));
 const registry = "https://registry.npmjs.org/";
-const { name, version, optionalDependencies } = await Bun.file(path.join(root, "packages/friday-cli/package.json")).json();
+const { name, version, optionalDependencies } = JSON.parse(await readFile(path.join(root, "packages/friday-cli/package.json"), "utf8"));
 const archive = path.join(artifacts, `archymedes-friday-${version}.tgz`);
 
-async function run(args: string[], cwd = root) {
-  const process = Bun.spawn(args, { cwd, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exit] = await Promise.all([
-    new Response(process.stdout).text(),
-    new Response(process.stderr).text(),
-    process.exited,
-  ]);
-  return { stdout, stderr, exit };
+function run(args: string[], cwd = root): Promise<{ stdout: string; stderr: string; exit: number | null }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(args[0], args.slice(1), { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (exit) => resolve({ stdout, stderr, exit }));
+  });
 }
 
 async function checked(args: string[], cwd?: string): Promise<string> {
@@ -72,7 +76,7 @@ try {
 
     let tarball = archive;
     if ("directory" in item) {
-      const manifest = await Bun.file(path.join(item.directory, "package.json")).json();
+      const manifest = JSON.parse(await readFile(path.join(item.directory, "package.json"), "utf8"));
       if (manifest.name !== item.name || manifest.version !== version) throw new Error(`Unexpected manifest in ${item.directory}`);
       // GitHub Actions' artifact download flattens Unix file modes.
       await chmod(path.join(item.directory, "bin", item.binary), 0o755);
