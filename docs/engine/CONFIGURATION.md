@@ -172,6 +172,13 @@ was installed with, detected from the environment. Set `ARCHYMEDES_PACKAGE_MANAG
 must be https (or this machine), or from `ARCHYMEDES_UPDATE_REGISTRY` when set. The agent behind
 the interface does not run its own update.
 
+For `friday update`, use `ARCHYMEDES_UPDATE_PACKAGE_MANAGER` to select `npm`, `pnpm`, `yarn`, or
+`bun` when you need to override detection.
+
+For offline pricing or a spending cap in a different currency, set `ARCHYMEDES_FX_FROM` and
+`ARCHYMEDES_FX_TO` to three-letter currency codes, and set `ARCHYMEDES_FX_RATE` to the number of
+destination currency units per source currency unit.
+
 ## Command rules
 
 Rules you write once instead of answering the same approval every day. A rule names a command by
@@ -300,8 +307,6 @@ not do yet is read by the TypeScript engine.
 | `ARCHYMEDES_NOTIFY_URL` | Behaviour | Push URL for notifications, such as https://ntfy.sh/your-topic (event and folder name only) |
 | `ARCHYMEDES_NOTIFY_REPLIES` | Behaviour | Answers from your phone — Allow, Deny or a short answer from the push |
 | `ARCHYMEDES_AUTO_UPDATE` | Behaviour | Automatic updates — checked hourly, installed when Friday closes |
-| `ARCHYMEDES_UPDATE_PACKAGE_MANAGER` | Behaviour | Package manager for `friday update`: `npm`, `pnpm`, `yarn`, or `bun` |
-| `ARCHYMEDES_FX_FROM`, `ARCHYMEDES_FX_TO`, `ARCHYMEDES_FX_RATE` | Pricing | Manual exchange rate for offline pricing and spending caps. Set both three-letter currency codes and the number of destination currency units per source currency unit |
 | `ARCHYMEDES_TELEMETRY` | Behaviour | Install count — one anonymous cue per new version (event, version, OS) |
 | `ARCHYMEDES_TEST_FIRST` | Behaviour | Build test first — tests, then code, then static analysis |
 | `ARCHYMEDES_JEV` | Behaviour | Jev second opinion — verdicts, tool checks, ranked suggestions |

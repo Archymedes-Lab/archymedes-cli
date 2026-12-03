@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -671,10 +672,12 @@ func (pingingModel) Stream(ctx context.Context, _ fantasy.Call) (fantasy.StreamR
 }
 
 func TestKeepalivesHoldOffTheIdleWatchdog(t *testing.T) {
-	res := Run(context.Background(), Request{Model: pingingModel{}, Prompt: "x", Tools: tool.NewCatalog(), IdleTimeout: 80 * time.Millisecond, MaxAttempts: 1})
-	if res.Status != Completed || res.Text != "slow but alive" {
-		t.Fatalf("result = %+v", res)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		res := Run(context.Background(), Request{Model: pingingModel{}, Prompt: "x", Tools: tool.NewCatalog(), IdleTimeout: 80 * time.Millisecond, MaxAttempts: 1})
+		if res.Status != Completed || res.Text != "slow but alive" {
+			t.Fatalf("result = %+v", res)
+		}
+	})
 }
 
 func TestTruncateNeverSplitsACharacter(t *testing.T) {
