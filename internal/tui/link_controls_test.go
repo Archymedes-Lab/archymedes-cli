@@ -152,10 +152,10 @@ func TestAHelperIsStoppedAndToldThingsFromThePhone(t *testing.T) {
 	if ack := l.ask(t, map[string]any{"type": "helper", "helper": "d1", "action": "stop"}); ack["ok"] != true {
 		t.Fatalf("stop: %v", ack)
 	}
-	got := sentCommands(l.agent)
-	if !slices.Contains(got, "agent-send:d1 look in internal/ too") || !slices.Contains(got, "agent-stop:d1") {
-		t.Fatalf("the engine was asked %v", got)
-	}
+	l.pump(t, func() bool {
+		got := sentCommands(l.agent)
+		return slices.Contains(got, "agent-send:d1 look in internal/ too") && slices.Contains(got, "agent-stop:d1")
+	}, "the engine did not receive both helper commands")
 	if ack := l.ask(t, map[string]any{"type": "helper", "helper": "nobody", "action": "stop"}); ack["ok"] != false {
 		t.Fatalf("an unknown helper was stopped: %v", ack)
 	}

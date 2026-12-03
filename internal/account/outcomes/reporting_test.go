@@ -272,9 +272,15 @@ func TestBacksOffAfterAFailureKeepsTheQueueAndResetsOnceASendLands(t *testing.T)
 	}
 
 	f.clock = time.UnixMilli(int64(first.NextAttemptAt))
-	f.service.server.CloseClientConnections()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
 	unreachable := f.deps()
-	unreachable.Getenv = func(k string) string { return map[string]string{"ARCHYMEDES_OUTCOMES_URL": "http://127.0.0.1:1"}[k] }
+	unreachable.Getenv = func(k string) string {
+		if k == "ARCHYMEDES_OUTCOMES_URL" {
+			return closed.URL
+		}
+		return f.env[k]
+	}
 	if got := must[Flushed](t)(Flush(ctx, unreachable)); got.Status != "failed" {
 		t.Fatal(got)
 	}

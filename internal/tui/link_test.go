@@ -293,12 +293,11 @@ func TestFromThePhoneAPersonWatchesAndDrivesATurn(t *testing.T) {
 	if ack["ok"] != true {
 		t.Fatalf("send refused: %v", ack)
 	}
-	l.agent.mu.Lock()
-	prompts := slices.Clone(l.agent.prompts)
-	l.agent.mu.Unlock()
-	if len(prompts) != 1 || !strings.Contains(prompts[0], "port the parser") {
-		t.Fatalf("the agent heard %q", prompts)
-	}
+	l.pump(t, func() bool {
+		l.agent.mu.Lock()
+		defer l.agent.mu.Unlock()
+		return len(l.agent.prompts) == 1 && strings.Contains(l.agent.prompts[0], "port the parser")
+	}, "the agent did not receive the phone's prompt")
 	l.m.Update(agentMsg{acp.TextChunk{Text: "Reading the parser first."}})
 	l.m.Update(runtimeMsg(acp.RuntimeEvent{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command", Arguments: map[string]any{"command": "go test ./parser"}}))
 	l.m.Update(runtimeMsg(acp.RuntimeEvent{Type: "tool_result", ToolCallID: "c1", ToolName: "run_command", Content: "exit 0\nok  parser 0.4s"}))
