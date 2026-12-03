@@ -400,7 +400,7 @@ func (r *Remote) grepFiles(ctx context.Context, _ tool.Context, args tool.Args) 
 	}
 	out, err := r.run(ctx, "rg", append(argv, "--", query, rel), 60*time.Second)
 	if err != nil {
-		return tool.Error("grep failed: " + err.Error())
+		return tool.Error("`grep` failed: " + err.Error())
 	}
 	var lines []string
 	for _, line := range strings.Split(out.Stdout, "\n") {
@@ -410,7 +410,7 @@ func (r *Remote) grepFiles(ctx context.Context, _ tool.Context, args tool.Args) 
 	}
 	if len(lines) == 0 {
 		if out.ExitCode > 1 {
-			return tool.Error("grep failed: " + strings.TrimSpace(out.Stderr))
+			return tool.Error("`grep` failed: " + strings.TrimSpace(out.Stderr))
 		}
 		return tool.Result{Content: "No matches for " + query + ".", Data: map[string]any{"matches": 0}}
 	}

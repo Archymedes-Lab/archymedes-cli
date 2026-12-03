@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"charm.land/fantasy"
@@ -120,6 +121,14 @@ func TestASandboxSessionWorksInTheSandboxAndStopsItOnClose(t *testing.T) {
 // Invariant: with a pace that pauses between turns, a turn never starts sooner than the pause
 // after the one before it ended; the first turn does not wait, and a cancelled wait runs nothing.
 func TestAPacedSessionPausesBetweenTurns(t *testing.T) {
+	const pause = 150 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		s := Session{cfg: Config{Cooldown: pause}}
+		started := time.Now()
+		if !s.cooled(context.Background()) || time.Since(started) != 0 {
+			t.Fatal("cooldown delayed the first turn")
+		}
+	})
 	var starts []time.Time
 	h := newHarness(t, t.TempDir(), policy.Build, func(model string, _ fantasy.Call) reply {
 		if model == "big" {
@@ -127,16 +136,17 @@ func TestAPacedSessionPausesBetweenTurns(t *testing.T) {
 		}
 		return reply{text: "ok"}
 	})
-	h.cfg.Cooldown = 150 * time.Millisecond
+	h.cfg.Cooldown = pause
 	s := h.create()
-	began := time.Now()
 	h.prompt(s, "one")
-	if first := starts[0].Sub(began); first > 100*time.Millisecond {
-		t.Errorf("the first turn waited %s", first)
-	}
-	ended := time.Now()
+	s.turnMu.Lock()
+	ended := s.lastTurnEnd
+	s.turnMu.Unlock()
 	h.prompt(s, "two")
-	if gap := starts[1].Sub(ended); gap < 140*time.Millisecond {
+	if len(starts) != 2 {
+		t.Fatalf("expected two model calls, got %d", len(starts))
+	}
+	if gap := starts[1].Sub(ended); gap < pause {
 		t.Errorf("the second turn started %s after the first ended, sooner than the pause", gap)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

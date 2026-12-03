@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -622,7 +623,8 @@ func TestStateFilesStayValidAndPrivateThroughAnySequence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.Mode().Perm() != 0o600 {
+			// Windows reports the read-only attribute through Perm, rather than the file's ACL.
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 				t.Fatalf("after %s: %s is %o", step, name, info.Mode().Perm())
 			}
 		}

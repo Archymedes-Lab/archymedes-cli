@@ -145,10 +145,10 @@ type freeGatewayModel struct {
 func openFreeGateway(env Env, model string) (fantasy.LanguageModel, error) {
 	_, gateway := FreeAccess(env)
 	if gateway == "" {
-		return nil, errors.New("Free mode is not configured: point ARCHYMEDES_FREE_GATEWAY_URL at a free gateway, or save your own OPENROUTER_API_KEY (friday settings). Free mode never falls back to a paid provider.")
+		return nil, errors.New("free mode is not configured: point ARCHYMEDES_FREE_GATEWAY_URL at a free gateway, or save your own OPENROUTER_API_KEY (friday settings). Free mode never falls back to a paid provider")
 	}
 	if !IsFreeModel(model) {
-		return nil, errors.New("Free mode accepts openrouter/free or an exact publisher/model:free ID; paid models are not allowed.")
+		return nil, errors.New("free mode requires openrouter/free or an exact publisher/model:free ID")
 	}
 	return &freeGatewayModel{gw: freeGatewayFor(gateway, FreeStateDir(env)), model: model}, nil
 }
