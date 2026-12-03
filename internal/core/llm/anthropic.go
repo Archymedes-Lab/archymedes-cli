@@ -19,7 +19,7 @@ import (
 // Fantasy's own Anthropic provider also speaks Bedrock and Vertex, and links their SDKs (AWS and
 // Google Cloud, about 190 packages and 24 MB of binary) into every build. Friday reaches Anthropic
 // by API key only, so this is the part of it Friday uses: one streaming call, tool use, and the
-// two cache breakpoints the TypeScript adapter places (anthropic-agent.ts withCacheBreakpoints).
+// cache breakpoints (see anthropicRequest).
 type anthropicModel struct {
 	key, base, model string
 	client           *http.Client
@@ -118,12 +118,22 @@ func anthropicRequest(call fantasy.Call, model string) map[string]any {
 			add("user", blocks)
 		}
 	}
-	// The rolling breakpoint: the second-to-last message, so the newest content stays outside the
-	// cached prefix. With fewer than three messages the fixed header carries the cache alone.
-	if len(messages) >= 3 {
-		blocks := messages[len(messages)-2]["content"].([]map[string]any)
+	// The rolling breakpoints. The last message: everything sent is written to the cache once and
+	// read by the next step, so a step's tool results (most of what a run sends) are paid for at
+	// the write price once, instead of whole now and again as a write one step later. And the
+	// message two before it, which was the last one of the previous request and so is exactly
+	// where that request wrote: the read is then an exact hit, however many blocks a step of many
+	// calls put in between (the API looks back only 20 blocks from a breakpoint for an older
+	// entry). With the system and tools breakpoints that is the four the API allows.
+	mark := func(i int) {
+		if i < 0 || i >= len(messages) {
+			return
+		}
+		blocks := messages[i]["content"].([]map[string]any)
 		blocks[len(blocks)-1]["cache_control"] = ephemeral
 	}
+	mark(len(messages) - 1)
+	mark(len(messages) - 3)
 	body := map[string]any{"model": model, "messages": messages, "stream": true, "max_tokens": defaultMaxTokens}
 	if call.MaxOutputTokens != nil && *call.MaxOutputTokens > 0 {
 		body["max_tokens"] = *call.MaxOutputTokens

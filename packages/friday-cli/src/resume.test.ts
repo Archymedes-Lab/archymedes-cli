@@ -78,9 +78,12 @@ describe("resuming a past session", () => {
 
   /** Flattens a recorded request's messages to plain text, whatever content shape they arrived in. */
   function textOf(request: { messages: Array<{ role: string; content: unknown }> }): string[] {
-    return request.messages.map((message) =>
-      typeof message.content === "string" ? message.content : JSON.stringify(message.content),
-    );
+    // A body that is only text blocks (a string carrying a cache breakpoint) reads as its text.
+    return request.messages.map((message) => {
+      if (typeof message.content === "string") return message.content;
+      const blocks = Array.isArray(message.content) ? message.content as Array<{ type?: string; text?: string }> : [];
+      return blocks.length > 0 && blocks.every((block) => block.type === "text") ? blocks.map((block) => block.text ?? "").join("") : JSON.stringify(message.content);
+    });
   }
 
   it("sends the earlier conversation to the model and keeps writing into the same record", async () => {

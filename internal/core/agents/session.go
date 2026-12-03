@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/fantasy"
@@ -98,6 +99,11 @@ type Config struct {
 	Budgets   loop.Budgets
 	// MaxChildren is how many sub-agents run at once (DefaultMaxChildren unless set).
 	MaxChildren int
+	// Remote, when set, is the sandbox the session works in instead of the local project: its
+	// file, search, command and git tools run there, and the session stops it when it closes.
+	Remote *tools.Remote
+	// Cooldown is the least time between one turn's end and the next one's start (a slow pace).
+	Cooldown time.Duration
 }
 
 // Session is one conversation and its sub-agents.
@@ -105,6 +111,7 @@ type Session struct {
 	cfg      Config
 	store    *thread.Store
 	ws       *tools.Workspace
+	remote   *tools.Remote // nil for a session on the local project
 	profiles []roles.Profile
 	inbox    *loop.Inbox
 	slots    chan struct{}
@@ -115,12 +122,19 @@ type Session struct {
 	lsp      *lsp.Manager // nil when ARCHYMEDES_LSP is off
 	// hookContext is what SessionStart hooks printed, added to the system prompt.
 	hookContext string
+	// mcpWaited is set once a turn has given a slow MCP server its full wait.
+	mcpWaited atomic.Bool
 
 	mu       sync.Mutex
 	models   *llm.Models
 	ledger   *policy.Ledger
 	messages []fantasy.Message
 	meta     thread.Meta
+	// loadedTools are the deferred tools earlier turns found or called. Each turn builds a fresh
+	// catalog, and one that forgot them would send a different tool list than the turn before
+	// (the provider's cached prefix starts with the tools, so the whole conversation is billed
+	// again uncached) and make the model search for the same tools once more.
+	loadedTools map[string]bool
 
 	// turn handover: seq numbers accepted prompts; a cancel marks everything up to now cancelled.
 	turnMu     sync.Mutex
@@ -130,6 +144,8 @@ type Session struct {
 	cancelMark uint64
 	nextTurn   uint64 // the accepted slot that runs next
 	cancelRun  context.CancelFunc
+	// lastTurnEnd is when the last turn ended, for a pace that pauses between turns.
+	lastTurnEnd time.Time
 
 	childMu  sync.Mutex
 	children map[string]*child
@@ -163,7 +179,7 @@ func Create(ctx context.Context, cfg Config, prompt string) (*Session, error) {
 // Load reopens a stored session ("latest" for the newest), resuming every sub-agent that was
 // running when it was last open: its report reaches the conversation as a notice.
 func Load(ctx context.Context, cfg Config, id string) (*Session, error) {
-	store, err := thread.Open(cfg.Root, id)
+	store, err := thread.OpenAny(cfg.Root, id)
 	if err != nil {
 		return nil, err
 	}
@@ -208,8 +224,11 @@ func newSession(cfg Config, store *thread.Store, meta thread.Meta, messages []fa
 	rules := policy.LoadCommandRules(cfg.Root, cfg.ConfigDir)
 	ws.Rules = rules.Rules
 	profiles, problems := roles.Load(cfg.Root, cfg.ConfigDir)
+	if cfg.Remote != nil {
+		cfg.Remote.Attach(ws)
+	}
 	s := &Session{
-		cfg: cfg, store: store, ws: ws, profiles: profiles, inbox: loop.NewInbox(),
+		cfg: cfg, store: store, ws: ws, remote: cfg.Remote, profiles: profiles, inbox: loop.NewInbox(),
 		slots: make(chan struct{}, cfg.MaxChildren), messages: messages, meta: meta, models: cfg.Models,
 		children: map[string]*child{},
 	}
@@ -222,10 +241,11 @@ func newSession(cfg Config, store *thread.Store, meta thread.Meta, messages []fa
 	}
 	s.mcp = mcp.NewManager(mcp.Files(cfg.Root, cfg.ConfigDir), cfg.Env.Get, os.Environ(), cacheDir)
 	s.mcp.Tools() // a server never listed is listed now, in the background, ready by the first turn
-	if store != nil {
+	// Checkpoints and language servers watch the local project, which a sandbox session never edits.
+	if store != nil && s.remote == nil {
 		s.cps = checkpoint.Open(cfg.Root, store.Dir(), meta.ID)
 	}
-	if !strings.EqualFold(cfg.Env.Get("ARCHYMEDES_LSP"), "off") {
+	if s.remote == nil && !strings.EqualFold(cfg.Env.Get("ARCHYMEDES_LSP"), "off") {
 		s.lsp = lsp.NewManager(cfg.Root)
 	}
 	home, _ := os.UserHomeDir()
@@ -318,7 +338,37 @@ func (s *Session) Accept() Accepted {
 // Prompt runs one turn of the root thread for an accepted prompt, after every prompt accepted
 // before it. It returns how the turn ended; a prompt cancelled before it started ends Cancelled unrun.
 func (s *Session) Prompt(ctx context.Context, accepted Accepted, text string, files ...fantasy.FilePart) loop.Result {
-	return s.inTurn(ctx, accepted, func(ctx context.Context) loop.Result { return s.runRoot(ctx, text, files) })
+	return s.inTurn(ctx, accepted, func(ctx context.Context) loop.Result {
+		if !s.cooled(ctx) {
+			return loop.Result{Status: loop.Cancelled}
+		}
+		defer func() {
+			s.turnMu.Lock()
+			s.lastTurnEnd = time.Now()
+			s.turnMu.Unlock()
+		}()
+		return s.runRoot(ctx, text, files)
+	})
+}
+
+// cooled waits out what is left of the pace's pause since the last turn ended; false when the
+// turn was cancelled while it waited.
+func (s *Session) cooled(ctx context.Context) bool {
+	s.turnMu.Lock()
+	last := s.lastTurnEnd
+	s.turnMu.Unlock()
+	wait := s.cfg.Cooldown - time.Since(last)
+	if s.cfg.Cooldown <= 0 || last.IsZero() || wait <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // inTurn runs work in an accepted slot. Slots run strictly in the order they were accepted (a
@@ -468,6 +518,13 @@ func (s *Session) Close() {
 	}
 	// Background commands (the session's and its sub-agents') end with it, and all they started.
 	s.ws.Close()
+	if s.remote != nil {
+		stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := s.remote.Close(stop); err != nil {
+			s.cfg.Notify(Notice{Kind: "rules_problems", Problems: []string{"The sandbox " + s.remote.Label() + " could not be stopped: " + err.Error()}})
+		}
+		cancel()
+	}
 	s.mcp.Close()
 	if s.lsp != nil {
 		s.lsp.Close()
@@ -480,6 +537,18 @@ func (s *Session) LSP() *lsp.Manager { return s.lsp }
 
 // withDiagnostics has the editing tools report what the language server finds in the file they
 // changed.
+// builtins are the built-in tools of a thread working in ws: the sandbox's when the session runs
+// in one (every thread shares it; a sandbox has no worktrees), else ws's own.
+func (s *Session) builtins(ws *tools.Workspace) []*tool.Tool {
+	if s.remote != nil {
+		return s.remote.Builtins()
+	}
+	return s.withDiagnostics(ws.Builtins())
+}
+
+// Remote is the sandbox the session works in, or nil.
+func (s *Session) Remote() *tools.Remote { return s.remote }
+
 func (s *Session) withDiagnostics(tools []*tool.Tool) []*tool.Tool {
 	if s.lsp == nil {
 		return tools
@@ -534,8 +603,15 @@ func (s *Session) runRoot(ctx context.Context, text string, files []fantasy.File
 		prompt += "\n\n<hook_context>\n" + extra + "\n</hook_context>"
 	}
 	s.captureTurn(ctx, text, len(history))
-	// A server still being listed (just added, never cached) gets a moment, so this turn has its tools.
-	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// A server still being listed (just added, never cached) gets a moment, so this turn has its
+	// tools: ten seconds once, on the session's first turn, and two on any later one. A server that
+	// hangs would otherwise hold every turn for ten seconds until its listing gave up; its tools
+	// join the turn after it answers either way.
+	patience := 2 * time.Second
+	if s.mcpWaited.CompareAndSwap(false, true) {
+		patience = 10 * time.Second
+	}
+	wait, cancel := context.WithTimeout(ctx, patience)
 	s.mcp.WaitListed(wait)
 	cancel()
 	catalog := s.rootTools(ledger.Mode())
@@ -548,6 +624,7 @@ func (s *Session) runRoot(ctx context.Context, text string, files []fantasy.File
 	if s.suggesting() {
 		emit = func(ev loop.Event) { s.emitRoot(ev); s.observe(rec, ev) }
 	}
+	defer s.rememberLoaded(catalog)
 	result := loop.Run(ctx, loop.Request{
 		ThreadID: thread.Root, Root: s.cfg.Root, Model: model,
 		System:  s.rootSystemPrompt(ledger.Mode(), catalog),
@@ -658,7 +735,7 @@ func (s *Session) rootTools(mode policy.Mode) *tool.Catalog {
 		allowed[c] = true
 	}
 	var list []*tool.Tool
-	for _, t := range s.withDiagnostics(s.ws.Builtins()) {
+	for _, t := range s.builtins(s.ws) {
 		if allowed[t.Capability] {
 			list = append(list, t)
 		}
@@ -682,7 +759,29 @@ func (s *Session) rootTools(mode policy.Mode) *tool.Catalog {
 			t.Deferred = mode != policy.Defender
 		}
 	}
-	return tool.NewCatalog(list...)
+	catalog := tool.NewCatalog(list...)
+	s.mu.Lock()
+	for name := range s.loadedTools {
+		catalog.Load(name)
+	}
+	s.mu.Unlock()
+	return catalog
+}
+
+// rememberLoaded keeps the deferred tools a turn loaded, for the turns after it.
+func (s *Session) rememberLoaded(catalog *tool.Catalog) {
+	loaded := catalog.Loaded()
+	if len(loaded) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadedTools == nil {
+		s.loadedTools = map[string]bool{}
+	}
+	for _, name := range loaded {
+		s.loadedTools[name] = true
+	}
 }
 
 // Skills are the skills found now in the project and the person's skills folders, and what was

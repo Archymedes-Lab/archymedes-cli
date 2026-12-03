@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chrisnkuno/friday-cli/internal/core/policy"
 	"github.com/chrisnkuno/friday-cli/internal/core/testtime"
@@ -278,8 +278,8 @@ func (w *Workspace) shell(ctx context.Context, command string, timeout time.Dura
 	attempt, stop := context.WithCancel(ctx)
 	defer stop()
 	cmd := shellCommand(attempt, command, w.Root)
-	var stdout, stderr bytes.Buffer
-	var toOut, toErr io.Writer = &limited{buf: &stdout, max: outputMax}, &limited{buf: &stderr, max: outputMax}
+	stdout, stderr := &limited{max: outputMax}, &limited{max: outputMax}
+	var toOut, toErr io.Writer = stdout, stderr
 	if watched != nil {
 		toOut, toErr = io.MultiWriter(toOut, watched), io.MultiWriter(toErr, watched)
 	}
@@ -330,22 +330,62 @@ func missingProgram(command, stderr string) string {
 	return ""
 }
 
-// limited keeps at most max bytes and drops the rest, so a runaway command cannot fill memory.
+// limited keeps at most max bytes of a command's output, so a runaway command cannot fill memory:
+// the first quarter (how it started) and the last three quarters (how it ended), with a note of
+// what fell between. A build or a test run says what went wrong at its end, so the end is what a
+// long log must keep; keeping only the beginning cost a second run of the command with `| tail`.
 type limited struct {
-	buf     *bytes.Buffer
-	max     int
-	dropped bool
+	max   int
+	head  []byte
+	tail  []byte
+	total int
 }
 
 func (l *limited) Write(p []byte) (int, error) {
-	if room := l.max - l.buf.Len(); room > 0 {
-		if len(p) > room {
-			l.buf.Write(p[:room])
-			l.buf.WriteString("\n[output cut here]")
-			l.dropped = true
-		} else {
-			l.buf.Write(p)
+	n := len(p)
+	l.total += n
+	headMax := l.max / 4
+	if room := headMax - len(l.head); room > 0 {
+		take := min(room, len(p))
+		l.head = append(l.head, p[:take]...)
+		p = p[take:]
+	}
+	tailMax := l.max - headMax
+	if len(p) >= tailMax {
+		l.tail = append(l.tail[:0], p[len(p)-tailMax:]...)
+		return n, nil
+	}
+	l.tail = append(l.tail, p...)
+	// Trimmed only once it is twice the size kept, so writing stays linear in what is written.
+	if len(l.tail) > 2*tailMax {
+		l.tail = append(l.tail[:0], l.tail[len(l.tail)-tailMax:]...)
+	}
+	return n, nil
+}
+
+// String is the output kept: all of it, or its beginning and end around a note of what is missing.
+func (l *limited) String() string {
+	tailMax := l.max - l.max/4
+	tail := l.tail
+	if len(tail) > tailMax {
+		tail = tail[len(tail)-tailMax:]
+	}
+	left := l.total - len(l.head) - len(tail)
+	if left <= 0 {
+		return string(l.head) + string(tail)
+	}
+	// Cut on character boundaries: half a character is invalid UTF-8 wherever this is sent.
+	head := l.head
+	for i := len(head) - 1; i >= 0 && i >= len(head)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(head[i]) {
+			if !utf8.FullRune(head[i:]) {
+				head = head[:i]
+			}
+			break
 		}
 	}
-	return len(p), nil
+	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	return fmt.Sprintf("%s\n[… %d bytes of output left out here; the end follows …]\n%s", head, left, tail)
 }

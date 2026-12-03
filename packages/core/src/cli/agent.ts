@@ -51,7 +51,7 @@ import { WorkspaceArtifactStore } from "./artifacts";
 import { fileReadTrackerFor, type ReadResult, type WorkspaceLimits } from "./workspace";
 import { DEFAULT_OUTPUT_CEILING } from "../providers/model-capabilities";
 import { DefenderBrain } from "./defender-brain";
-import { toolProfileForObjective, toolsForProfile } from "./tool-profile";
+import { sessionToolProfile, toolProfileForObjective, toolsForProfile, type ToolProfile } from "./tool-profile";
 import { leanToolset, restoreFullHistory, stubEarlierToolResults, tokenSaverBudgets } from "./token-saver";
 import { predictEffort, type Difficulty } from "../effort-policy";
 import { createJevJudge, DIFFICULTY_QUESTIONS, difficultyFromResponse, requestJevVerdict, turnVerdictState, verdictFromResponse, type JevFetch, type JevTurnVerdict, type TurnEvidence } from "./jev";
@@ -305,6 +305,8 @@ export class ArchymedesAgent {
   private activeTransition: ((to: TurnStatus, durable?: boolean) => Promise<void>) | null = null;
   /** The delegation tools' sub-agents: their roles, and what they spent this turn. See subagents.ts. */
   private readonly subagents: Subagents;
+  /** The widest tool profile a turn of this session has run with; later turns are never narrower. */
+  private widestToolProfile: ToolProfile | undefined;
   private readonly defenderBrain: DefenderBrain;
   /** Jev second-opinion configuration, normalized: undefined means the judge is off. Never persisted — the key lives in memory alone. */
   private readonly jev: NonNullable<ArchymedesAgentOptions["jev"]> | undefined;
@@ -638,7 +640,7 @@ export class ArchymedesAgent {
   }
 
   private loadSharedContext(): Promise<SharedContextSync | null> {
-    this.sharedContext ??= loadSharedContextConfig(process.env).then((config) => {
+    this.sharedContext ??= loadSharedContextConfig(process.env, undefined, this.options.root).then((config) => {
       if (!config) return null;
       const sync = new SharedContextSync(config);
       sync.start();
@@ -789,7 +791,7 @@ export class ArchymedesAgent {
     const tokenSaver = this.options.model.tokenSaver === true;
     const profiled = toolsForProfile(
       tools.filter((tool) => capabilities.includes(tool.capabilityId)),
-      toolProfileForObjective(objective, this.options.mode),
+      sessionToolProfile(toolProfileForObjective(objective, this.options.mode), this.widestToolProfile, tokenSaver),
     );
     const scoped = tokenSaver ? leanToolset(profiled, this.options.mode, objective) : profiled;
     delegate.setTools(scoped.filter((tool) => !DELEGATION_TOOLS.has(tool.name)));
@@ -952,10 +954,11 @@ export class ArchymedesAgent {
       // Token saver (free mode): leaner budgets, prompt, tool set and history; see `token-saver.ts`.
       const tokenSaver = this.options.model.tokenSaver === true;
       this.refreshModelBudgets();
-      const profiled = toolsForProfile(
-        tools.filter((tool) => capabilities.includes(tool.capabilityId)),
-        toolProfileForObjective(objective, this.options.mode),
-      );
+      // Never narrower than an earlier turn's, so the tool list at the head of the prompt (and the
+      // provider's cache of everything after it) survives a change of wording; see `sessionToolProfile`.
+      const toolProfile = sessionToolProfile(toolProfileForObjective(objective, this.options.mode), this.widestToolProfile, tokenSaver);
+      this.widestToolProfile = toolProfile;
+      const profiled = toolsForProfile(tools.filter((tool) => capabilities.includes(tool.capabilityId)), toolProfile);
       const scoped = withEditDiagnostics(tokenSaver ? leanToolset(profiled, this.options.mode, objective) : profiled, this.options.afterEdit);
       delegate.setTools(scoped.filter((tool) => !DELEGATION_TOOLS.has(tool.name)));
       /**
@@ -993,11 +996,14 @@ export class ArchymedesAgent {
        * context is already in the conversation, and re-sending it would bill the same paragraph
        * every turn. A refresh that fails falls back to the last good copy; no copy means no block.
        */
-      const shared = await (await this.loadSharedContext())?.current().catch(() => null);
+      const sharedSync = await this.loadSharedContext();
+      const shared = await sharedSync?.current().catch(() => null);
       let sharedBlock = "";
       if (shared && !this.recalledMemoryKeys.has(sharedContextCarriedKey(shared))) {
         sharedBlock = shared.block;
         this.recalledMemoryKeys.add(sharedContextCarriedKey(shared));
+        // The baseline for the next version's "changed since Friday last synced" list.
+        sharedSync?.markAttached(shared);
       }
       const attached = await attachMentionedImages(this.workspace, objective);
       const requested = objectiveWithImageProblems(objective, attached.problems);

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -219,7 +220,7 @@ func (w *Workspace) grepFiles() *tool.Tool {
 			if err != nil {
 				return tool.Error(err.Error())
 			}
-			lines, err := w.grep(ctx, abs, q)
+			lines, total, err := w.grep(ctx, abs, q)
 			if err != nil {
 				return tool.Error(err.Error())
 			}
@@ -227,10 +228,16 @@ func (w *Workspace) grepFiles() *tool.Tool {
 				return tool.Result{Content: "No matches for " + q.query + ".", Data: map[string]any{"matches": 0}}
 			}
 			text := strings.Join(lines, "\n")
-			if len(lines) > q.limit {
-				text = strings.Join(lines[:q.limit], "\n") + fmt.Sprintf("\n[%d more lines; narrow with path or include, or raise limit]", len(lines)-q.limit)
+			if total > q.limit {
+				// The real count: "1 more" for a search that matched thousands of lines sends the
+				// model to raise the limit by one instead of narrowing the search.
+				more := fmt.Sprintf("%d more lines", total-q.limit)
+				if total >= grepCounted {
+					more = fmt.Sprintf("over %d more lines", grepCounted-q.limit)
+				}
+				text = strings.Join(lines[:min(q.limit, len(lines))], "\n") + fmt.Sprintf("\n[%s; narrow with path or include, or raise limit]", more)
 			}
-			return tool.Result{Content: text, Data: map[string]any{"matches": len(lines)}}
+			return tool.Result{Content: text, Data: map[string]any{"matches": total}}
 		},
 	}
 }
@@ -241,8 +248,12 @@ type grepQuery struct {
 	context, limit         int
 }
 
-// grep runs ripgrep when it is installed (it honours .gitignore), else searches in Go.
-func (w *Workspace) grep(ctx context.Context, abs string, q grepQuery) ([]string, error) {
+// grepCounted is how many output lines a search counts before it stops and says "over".
+const grepCounted = 20_000
+
+// grep runs ripgrep when it is installed (it honours .gitignore), else searches in Go. It returns
+// at most limit+1 lines, and how many there were in all (counted up to grepCounted).
+func (w *Workspace) grep(ctx context.Context, abs string, q grepQuery) ([]string, int, error) {
 	if rg, err := exec.LookPath("rg"); err == nil {
 		argv := []string{"--no-heading", "--color=never", "--max-columns=400", "--max-columns-preview"}
 		if !q.regex {
@@ -267,34 +278,54 @@ func (w *Workspace) grep(ctx context.Context, abs string, q grepQuery) ([]string
 		}
 		target, _ := filepath.Rel(w.Root, abs)
 		argv = append(argv, "--", q.query, filepath.ToSlash(target))
-		cmd := exec.CommandContext(ctx, rg, argv...)
+		// The output is read as it comes and ripgrep is stopped once enough is counted: a broad
+		// query used to be buffered whole, megabytes of it, to return a hundred lines.
+		search, stop := context.WithCancel(ctx)
+		defer stop()
+		cmd := exec.CommandContext(search, rg, argv...)
 		cmd.Dir = w.Root
-		var out, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &stderr
-		err := cmd.Run()
-		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
-			return nil, nil // no match
-		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		pipe, err := cmd.StdoutPipe()
 		if err != nil {
-			return nil, fmt.Errorf("grep failed: %s", strings.TrimSpace(stderr.String()+" "+err.Error()))
+			return nil, 0, err
 		}
-		return splitLines(out.String(), q.limit+1), nil
+		if err := cmd.Start(); err != nil {
+			return nil, 0, fmt.Errorf("grep failed: %v", err)
+		}
+		var lines []string
+		total := 0
+		scanner := bufio.NewScanner(pipe)
+		scanner.Buffer(make([]byte, 64<<10), 4<<20)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				continue
+			}
+			total++
+			if len(lines) <= q.limit {
+				lines = append(lines, strings.TrimPrefix(line, "./"))
+			}
+			if total >= grepCounted {
+				stop()
+				break
+			}
+		}
+		_, _ = io.Copy(io.Discard, pipe)
+		err = cmd.Wait()
+		if total >= grepCounted {
+			return lines, total, nil // stopped by us: its exit status says nothing
+		}
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+			return nil, 0, nil // no match
+		}
+		if err != nil && ctx.Err() == nil && total == 0 {
+			return nil, 0, fmt.Errorf("grep failed: %s", strings.TrimSpace(stderr.String()+" "+err.Error()))
+		}
+		return lines, total, nil
 	}
-	return w.grepGo(ctx, abs, q)
-}
-
-func splitLines(text string, max int) []string {
-	var out []string
-	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		out = append(out, strings.TrimPrefix(line, "./"))
-		if len(out) >= max {
-			break
-		}
-	}
-	return out
+	lines, err := w.grepGo(ctx, abs, q)
+	return lines, len(lines), err
 }
 
 func (w *Workspace) grepGo(ctx context.Context, abs string, q grepQuery) ([]string, error) {

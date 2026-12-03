@@ -33,6 +33,12 @@ Friday says how long the work has left. Under each helper in the rail is how lon
 
 Release check (load average 7–21, other builds running on this machine): 4,143 of 4,145 TypeScript tests passed, 1 skipped; the failed suite is `tooling/build/sbom.test.ts`, an untracked file outside this release, and `pty/go-frontend.test.ts` "opens a photo full size in the Gallery, turns it" failed once, the timing flake seen at 3.12.9. `go test ./...` green but for `tools` `TestCloseStopsEveryCommandAndLeaksNothing`, which read a helper's command 100 ms after it started under a load average of 21 and passed 13 of 13 alone (its file unchanged since 3.12.6). Type check: only the stray `sbom.test.ts`. Built in a worktree of its own (`/home/chris/archymedes-release-3.12.10`), as another agent was building in the main checkout: `build:packages`, all six binaries and `verify:package` passed; `archymedes-friday-3.12.10.tgz`, 27 entries, clean install, Go interface, agent passthrough, the no-interface notice and providers; SHA-256 `bc90720b9342e2b10a0fb2b29f3c4778ae5679c29c27a77c114dc91dfdcb8d32`. Checked by hand in a terminal against a model that never answers: the queue counts down and steers, the top bar shows growth and agents, alt+i answers, the growth panel explains itself. The lockfile leaves out the 3.12.10 platform packages until they are published; refresh it after.
 
+## Release 3.14.0 (2026-12-03)
+
+- Pair Friday with your phone using a QR code. Follow the session, send messages, answer approvals, manage the queue, and browse project files and changes through the encrypted relay.
+- Use your ChatGPT plan through the Go engine's Codex integration. The integration runs the installed Codex app-server and keeps its thread ID with the Friday session.
+- The Go engine adds prompt caching, tool-output budgets, and token and cost accounting. The TypeScript agent improves shared project context and provider handling.
+
 ## WS-72: Friday on your phone, through an end-to-end encrypted relay (2026-11-06)
 
 User request: "let's properly wire the phone connection so someone can keep coding while their computer is on and they're afk", and "thoroughly test it, use invariants, functional and behavioral testing". Chosen: an encrypted relay (a Cloudflare Worker), with the phone able to approve and answer, send messages, watch live, and control. Protocol: [PHONE_PROTOCOL.md](../engine/PHONE_PROTOCOL.md). The Worker and page are in the site repository, branch `feat/phone-relay`, `workers/phone` (not deployed).

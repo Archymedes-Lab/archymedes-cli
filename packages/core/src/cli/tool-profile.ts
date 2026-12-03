@@ -35,3 +35,24 @@ export function toolsForProfile(tools: readonly AgentTool[], profile: ToolProfil
   if (profile === "chat") return [];
   return tools.filter((tool) => tool.effect === "none");
 }
+
+const PROFILE_WIDTH: Record<ToolProfile, number> = { chat: 0, read: 1, full: 2 };
+
+/** The wider of two profiles: the one that offers every tool the other does. */
+export function widerProfile(a: ToolProfile, b: ToolProfile): ToolProfile {
+  return PROFILE_WIDTH[a] >= PROFILE_WIDTH[b] ? a : b;
+}
+
+/**
+ * The profile a session's turn runs with: the turn's own, never narrower than an earlier turn's.
+ *
+ * Scoping tools to each turn's wording saved their schemas on a question, and cost far more than
+ * it saved whenever the wording changed: the tool list and the system prompt that names it open
+ * every request, so "explain how X works" followed by "fix it" (or the reverse) changed the first
+ * bytes of the prompt and the provider billed the whole conversation again, uncached. Widening is
+ * a miss that has to happen once; narrowing back is a miss for nothing. Token saver sessions keep
+ * per-turn scoping: their requests are rationed by size, not billed by cached prefix.
+ */
+export function sessionToolProfile(turn: ToolProfile, widestSoFar: ToolProfile | undefined, tokenSaver: boolean): ToolProfile {
+  return tokenSaver || widestSoFar === undefined ? turn : widerProfile(turn, widestSoFar);
+}

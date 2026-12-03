@@ -5,6 +5,7 @@
 package tools
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -27,6 +28,8 @@ type Workspace struct {
 	// jobs are the session's background commands, shared with every workspace At makes, so a
 	// server a sub-agent started can be read and stopped by the session.
 	jobs *Jobs
+	// gitVia, when set, runs git somewhere other than this machine (a sandbox: remote.go).
+	gitVia func(ctx context.Context, argv []string) (string, error)
 
 	mu sync.Mutex
 	// seen is each file's content hash as Friday last read or wrote it: edit_file refuses to edit

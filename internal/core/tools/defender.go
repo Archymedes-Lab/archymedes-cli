@@ -156,7 +156,7 @@ const secretScanMax = 2000
 
 // ScanSecrets finds likely secrets under the workspace, worst first.
 func (w *Workspace) ScanSecrets(ctx context.Context, include string) ([]SecretFinding, error) {
-	lines, err := w.grep(ctx, w.Root, grepQuery{query: combinedSecrets, include: include, output: "content", regex: true, limit: secretScanMax})
+	lines, _, err := w.grep(ctx, w.Root, grepQuery{query: combinedSecrets, include: include, output: "content", regex: true, limit: secretScanMax})
 	if err != nil {
 		return nil, err
 	}

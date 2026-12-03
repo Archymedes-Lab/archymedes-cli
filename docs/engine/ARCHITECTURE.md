@@ -165,8 +165,9 @@ Cloud SDKs (about 190 packages):
 | with Fantasy's Anthropic and OpenRouter providers | about 68 MB |
 | as built | 44.5 MB (Windows 45.5 MB) |
 
-The native streamer places the TypeScript adapter's two cache breakpoints: system and tools, and
-the second-to-last message. It merges consecutive same-role messages (tool results and the next
+The native streamer places four cache breakpoints: the last tool, the system prompt, the last
+message, and the message two before it, where the previous request wrote (see
+[Prompt caching](SYSTEM_MAP.md#prompt-caching)). It merges consecutive same-role messages (tool results and the next
 words share a user turn), drops empty text blocks, and reports usage with cache reads and writes. It
 yields a keepalive for every event and SSE comment, so the idle watchdog sees life. Errors come back
 as Fantasy `ProviderError`s with headers, so retries treat every provider alike.

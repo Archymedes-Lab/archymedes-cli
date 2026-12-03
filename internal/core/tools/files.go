@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/chrisnkuno/friday-cli/internal/core/tool"
 )
@@ -14,10 +15,73 @@ import (
 // ReadLimit is how many lines a read returns when it does not say.
 const ReadLimit = 2000
 
+// ReadChars is the most characters of file one read returns, under the loop's limit for a single
+// result (loop.DefaultBudgets().MaxResultChars) with room for the header and notes.
+const ReadChars = 36_000
+
+// cutLine shortens one over-long line (a minified bundle, a data file) on a character boundary.
+func cutLine(line string, max int) string {
+	cut := max
+	for cut > 0 && !utf8.RuneStart(line[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s [… %d more characters on this line …]", line[:cut], len(line)-cut)
+}
+
+// readWindow is the window of a file's text a read returns: numbered lines, cut on a line boundary
+// to fit one result, with what the result card shows. bad is why the window cannot be shown.
+func readWindow(rel string, data []byte, args tool.Args) (text string, info map[string]any, bad string) {
+	lines := strings.Split(string(data), "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	total := len(lines)
+	offset, _ := tool.IntArg(args, "offset")
+	offset = max(offset, 1)
+	limit, ok := tool.IntArg(args, "limit")
+	if !ok || limit <= 0 {
+		limit = ReadLimit
+	}
+	if offset > total && total > 0 {
+		return "", nil, fmt.Sprintf("%s has %d lines; offset %d is past its end", rel, total, offset)
+	}
+	end := min(offset-1+limit, total)
+	shown := lines[min(offset-1, total):end]
+	// Stop on a line boundary inside the character budget: a result over the loop's limit
+	// is cut in its middle, which for a file means a hole the model has to notice and then
+	// read around. A window that ends cleanly, and says where, is continued with offset.
+	var body strings.Builder
+	fits := 0
+	for i, line := range shown {
+		if cost := len(line) + 8; fits > 0 && body.Len()+cost > ReadChars {
+			break
+		} else if cost > ReadChars {
+			line = cutLine(line, ReadChars)
+		}
+		fmt.Fprintf(&body, "%d\t%s\n", offset+i, line)
+		fits++
+	}
+	budgeted := fits < len(shown)
+	shown, end = shown[:fits], offset-1+fits
+	var b strings.Builder
+	truncated := offset > 1 || end < total
+	if truncated {
+		fmt.Fprintf(&b, "%s (lines %d-%d of %d)\n", rel, offset, offset+len(shown)-1, total)
+	}
+	b.WriteString(body.String())
+	if budgeted {
+		fmt.Fprintf(&b, "[Stopped at line %d of %d to fit one result. Continue with offset %d.]\n", end, total, end+1)
+	}
+	if total == 0 {
+		b.WriteString("(empty file)")
+	}
+	return strings.TrimSuffix(b.String(), "\n"), map[string]any{"path": rel, "startLine": offset, "totalLines": total, "truncated": truncated}, ""
+}
+
 func (w *Workspace) readFile() *tool.Tool {
 	return &tool.Tool{
 		Name:        "read_file",
-		Description: "Read a UTF-8 text file (config/env files included; never repeat secret values). Lines come numbered (`12<tab>text`); the numbers are not in the file. Prefer whole files; offset/limit for very large ones.",
+		Description: "Read a UTF-8 text file (config/env files included; never repeat secret values). Lines come numbered (`12<tab>text`); the numbers are not in the file. Prefer whole files; a long one stops at a line and says where to continue with offset.",
 		Schema: tool.ObjectSchema(map[string]any{
 			"path":   map[string]any{"type": "string", "description": "Path relative to the project root."},
 			"offset": map[string]any{"type": "integer", "description": "1-based first line to return."},
@@ -34,34 +98,11 @@ func (w *Workspace) readFile() *tool.Tool {
 				return tool.Error(fmt.Sprintf("%s %v", rel, err))
 			}
 			w.remember(rel, data)
-			lines := strings.Split(string(data), "\n")
-			if len(lines) > 0 && lines[len(lines)-1] == "" {
-				lines = lines[:len(lines)-1]
+			text, data2, bad := readWindow(rel, data, args)
+			if bad != "" {
+				return tool.Error(bad)
 			}
-			total := len(lines)
-			offset, _ := tool.IntArg(args, "offset")
-			offset = max(offset, 1)
-			limit, ok := tool.IntArg(args, "limit")
-			if !ok || limit <= 0 {
-				limit = ReadLimit
-			}
-			if offset > total && total > 0 {
-				return tool.Error(fmt.Sprintf("%s has %d lines; offset %d is past its end", rel, total, offset))
-			}
-			end := min(offset-1+limit, total)
-			shown := lines[min(offset-1, total):end]
-			var b strings.Builder
-			truncated := offset > 1 || end < total
-			if truncated {
-				fmt.Fprintf(&b, "%s (lines %d-%d of %d)\n", rel, offset, offset+len(shown)-1, total)
-			}
-			for i, line := range shown {
-				fmt.Fprintf(&b, "%d\t%s\n", offset+i, line)
-			}
-			if total == 0 {
-				b.WriteString("(empty file)")
-			}
-			content, info := w.withInstructions(rel, strings.TrimSuffix(b.String(), "\n"), map[string]any{"path": rel, "startLine": offset, "totalLines": total, "truncated": truncated})
+			content, info := w.withInstructions(rel, text, data2)
 			return tool.Result{Content: content, Data: info}
 		},
 	}

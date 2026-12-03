@@ -385,6 +385,8 @@ type Summary struct {
 	ID        string
 	Title     string
 	UpdatedAt time.Time
+	// TypeScript: the session is the TypeScript engine's, not yet imported (ListTypeScript, ListAny).
+	TypeScript bool
 }
 
 // List is a project's sessions, newest first, at most limit (0 for all).

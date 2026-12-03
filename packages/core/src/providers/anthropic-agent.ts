@@ -220,7 +220,7 @@ export function toAnthropicMessages(messages: readonly AgentMessage[]): { system
 const EPHEMERAL = { type: "ephemeral" } as const;
 
 /**
- * Marks the two long, stable prefixes of a request as cacheable.
+ * Marks the stable prefixes of a request as cacheable.
  *
  * Without this every iteration of an agent loop re-processes the entire prompt from scratch, and an
  * agent loop is the worst possible shape for that: the conversation only ever grows, each turn
@@ -228,21 +228,26 @@ const EPHEMERAL = { type: "ephemeral" } as const;
  * many times over. `usageOf` already reads `cache_read_input_tokens`, so the accounting for this has
  * been in place the whole time — nothing was ever writing the breakpoints that would populate it.
  *
- * Two breakpoints, at the two boundaries that actually hold still:
+ * Breakpoints at the boundaries that hold still:
  *
  * - **After the tool definitions.** Tools and the system prompt are byte-identical for every
  *   iteration of a run, and they sit at the very front of the request, so this one breakpoint covers
  *   the whole fixed header. (Anthropic caches the prefix *up to* a breakpoint, and the documented
  *   ordering is tools, then system, then messages — so a marker on the last tool covers the tools
  *   and a marker on the system block covers tools plus system.)
- * - **After the last complete exchange.** This is the rolling one: on the next iteration the marker
- *   moves forward past the turn that just happened, and everything before it is a cache hit. It is
- *   placed on the second-to-last message rather than the last so the newest content stays outside
- *   the cached prefix — a breakpoint on genuinely new text caches something that will never be read
- *   back, paying the write premium for nothing.
+ * - **The end of the conversation, and where the previous request ended.** These are the rolling
+ *   ones. The last message carries a breakpoint, so everything a request sends is written to the
+ *   cache once and read by the next iteration. It used to sit on the second-to-last message, on the
+ *   reasoning that the newest content would never be read back; in a tool loop the next iteration
+ *   reads it, so each round of tool results (most of what a run sends) was billed whole on the
+ *   request that carried it and again as a cache write one request later. The second breakpoint
+ *   sits two messages back, on what was the last message of the previous request and therefore
+ *   exactly where that request wrote: the read is an exact hit, however many blocks a round of
+ *   sixteen parallel calls put in between (the API looks back only twenty blocks from a breakpoint
+ *   for an older entry).
  *
- * Both are `ephemeral`, the only cache type the Messages API offers, and four is the documented
- * maximum number of breakpoints; two leaves room for callers that add their own.
+ * All are `ephemeral`, the only cache type the Messages API offers. Four is the documented maximum
+ * number of breakpoints, and this uses all four.
  */
 function withCacheBreakpoints(
   system: string,
@@ -256,11 +261,9 @@ function withCacheBreakpoints(
   // cannot. Empty stays empty — an empty cached block is rejected, not merely useless.
   const cachedSystem = system ? [{ type: "text", text: system, cache_control: EPHEMERAL }] : undefined;
 
-  // Needs at least three messages for a rolling breakpoint to sit on stable ground: with fewer,
-  // everything present is new, and the fixed header above is already carrying the cache.
-  const cachedMessages = messages.length >= 3
-    ? messages.map((message, index) => (index === messages.length - 2 ? withBlockBreakpoint(message) : message))
-    : messages;
+  const cachedMessages = messages.map((message, index) => (
+    index === messages.length - 1 || index === messages.length - 3 ? withBlockBreakpoint(message) : message
+  ));
 
   return { system: cachedSystem, messages: cachedMessages, tools: cachedTools };
 }
@@ -274,6 +277,7 @@ function withCacheBreakpoints(
  */
 function withBlockBreakpoint(message: AnthropicMessage): AnthropicMessage {
   if (typeof message.content === "string") {
+    if (!message.content) return message; // an empty cached block is rejected, not merely useless
     return { role: message.role, content: [{ type: "text", text: message.content, cache_control: EPHEMERAL }] };
   }
   if (!Array.isArray(message.content) || message.content.length === 0) return message;

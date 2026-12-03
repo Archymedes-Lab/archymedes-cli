@@ -128,6 +128,17 @@ export function usesOpenRouterCacheControl(model: string): boolean {
   return model.startsWith("anthropic/") || model.startsWith("google/");
 }
 
+/**
+ * The top-level `cache_control` field OpenRouter documents for Claude: it caches the whole request
+ * up to its end and moves forward with the conversation. The breakpoints on message parts (see
+ * `withOpenRouterCacheControl`) can only sit on system and user text, and inside a turn the last
+ * user message is the request that started it, so every tool call and result after it was billed
+ * in full on each iteration. Undefined for models that cache on their own or by part markers only.
+ */
+export function openRouterRequestCacheControl(model: string): { type: "ephemeral" } | undefined {
+  return model.startsWith("anthropic/") || model.startsWith("~anthropic/") ? EPHEMERAL : undefined;
+}
+
 /** Whether a base URL is OpenRouter's, where `cache_control` on message parts is accepted. */
 export function isOpenRouterBaseUrl(baseURL: string | undefined): boolean {
   if (!baseURL) return false;

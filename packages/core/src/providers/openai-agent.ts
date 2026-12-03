@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import type { AgentModelRequest, AgentModelTurn, AgentTurnProvider } from "../agent-runtime";
 import { providerEffort } from "../agent-runtime";
-import { collectChatStream, isOpenRouterBaseUrl, toWireMessages, turnFromChatResponse, withOpenRouterCacheControl, type ChatResponse, type ChatStreamChunk } from "./openai-compatible";
+import { collectChatStream, isOpenRouterBaseUrl, openRouterRequestCacheControl, toWireMessages, turnFromChatResponse, withOpenRouterCacheControl, type ChatResponse, type ChatStreamChunk } from "./openai-compatible";
 import { capabilitiesFor, type ModelCapabilities } from "./model-capabilities";
 import { dialectForBaseUrl, type ChatDialect } from "./chat-dialects";
 import { createStreamDeadline, streamTimeoutsFor } from "./stream-deadline";
@@ -66,6 +66,10 @@ export class OpenAIAgentTurnProvider implements AgentTurnProvider {
       messages: isOpenRouterBaseUrl(this.options.baseURL)
         ? withOpenRouterCacheControl(toWireMessages(request.messages), this.options.model)
         : toWireMessages(request.messages),
+      // Claude through OpenRouter: cache the whole request, tool calls and results included.
+      ...(isOpenRouterBaseUrl(this.options.baseURL) && openRouterRequestCacheControl(this.options.model)
+        ? { cache_control: openRouterRequestCacheControl(this.options.model) }
+        : {}),
       ...(request.tools.length > 0 ? {
         tools: request.tools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } })),
       } : {}),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toolProfileForObjective, toolsForProfile } from "./tool-profile";
+import { sessionToolProfile, toolProfileForObjective, toolsForProfile, widerProfile } from "./tool-profile";
 import type { AgentTool } from "../agent-runtime";
 
 describe("intent-aware tool profiles", () => {
@@ -58,5 +58,33 @@ describe("intent-aware tool profiles", () => {
     expect(toolsForProfile(tools, "chat")).toEqual([]);
     expect(toolsForProfile(tools, "read").map((tool) => tool.name)).toEqual(["read"]);
     expect(toolsForProfile(tools, "full")).toHaveLength(3);
+  });
+});
+
+describe("the profile a session's turn runs with", () => {
+  const profiles = ["chat", "read", "full"] as const;
+
+  it("is never narrower than an earlier turn's, so the tool list at the head of the prompt holds still", () => {
+    // Over every sequence of three turns: the tool set only ever widens, and it changes at most twice.
+    for (const a of profiles) for (const b of profiles) for (const c of profiles) {
+      let widest: (typeof profiles)[number] | undefined;
+      const ran = [a, b, c].map((turn) => (widest = sessionToolProfile(turn, widest, false)));
+      for (let i = 1; i < ran.length; i += 1) expect(widerProfile(ran[i], ran[i - 1])).toBe(ran[i]);
+      expect(ran.map((profile, i) => widerProfile(profile, [a, b, c][i]))).toEqual(ran); // never narrower than the turn asked for
+      expect(ran[2]).toBe([a, b, c].reduce(widerProfile));
+    }
+  });
+
+  it("is the turn's own on the first turn, and on every turn of a token saver session", () => {
+    for (const turn of profiles) {
+      expect(sessionToolProfile(turn, undefined, false)).toBe(turn);
+      for (const earlier of profiles) expect(sessionToolProfile(turn, earlier, true)).toBe(turn);
+    }
+  });
+
+  it("keeps the write tools after a question follows a change", () => {
+    const first = sessionToolProfile(toolProfileForObjective("fix the retry loop", "build"), undefined, false);
+    const second = sessionToolProfile(toolProfileForObjective("explain how the retry loop works", "build"), first, false);
+    expect([first, second]).toEqual(["full", "full"]);
   });
 });

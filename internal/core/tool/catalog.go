@@ -80,6 +80,20 @@ func (c *Catalog) Load(name string) bool {
 	return true
 }
 
+// Loaded lists the deferred tools that were found or called, in catalog order: what a later
+// catalog for the same conversation should load from the start (see Load).
+func (c *Catalog) Loaded() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var names []string
+	for _, t := range c.tools {
+		if t.Deferred && c.loaded[t.Name] {
+			names = append(names, t.Name)
+		}
+	}
+	return names
+}
+
 // All is every tool, sent or not, in order.
 func (c *Catalog) All() []*Tool {
 	c.mu.Lock()

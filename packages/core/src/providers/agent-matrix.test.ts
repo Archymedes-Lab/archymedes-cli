@@ -313,7 +313,7 @@ describe("Anthropic adapter", () => {
       expect(marked(body.system)).toBe(1);
     });
 
-    it("rolls a second breakpoint along the conversation as it grows", async () => {
+    it("marks the end of the conversation, and where the previous request ended", async () => {
       const body = await bodyFor([
         { role: "system", content: "sys" },
         { role: "user", content: "one" },
@@ -322,14 +322,47 @@ describe("Anthropic adapter", () => {
         { role: "assistant", content: "four" },
       ]);
       const messages = body.messages as Array<{ content: unknown }>;
-      // Second-to-last, not last: a breakpoint on the newest content caches something that will
-      // never be read back, paying the cache-write premium for nothing.
-      expect(messages.map((message) => marked(message.content))).toEqual([0, 0, 1, 0]);
+      // The last message: the next request reads everything this one sent. And two back, the last
+      // message of the request before, which is exactly where that request wrote its cache.
+      expect(messages.map((message) => marked(message.content))).toEqual([0, 1, 0, 1]);
     });
 
-    it("leaves a short conversation alone, where there is no stable prefix to cache yet", async () => {
+    it("caches a short conversation too: its one message is what the next request reads", async () => {
       const body = await bodyFor([{ role: "system", content: "sys" }, { role: "user", content: "hi" }]);
-      expect((body.messages as Array<{ content: unknown }>).every((message) => typeof message.content === "string")).toBe(true);
+      expect((body.messages as Array<{ content: unknown }>).map((message) => marked(message.content))).toEqual([1]);
+    });
+
+    /**
+     * The invariants of the rolling breakpoints over a growing tool loop, for rounds of 1 to 16
+     * parallel calls: every request caches all it sends; each request names exactly the prefix
+     * the previous one wrote (an exact hit, whatever the block count in between); and with the
+     * system and tools markers no request carries more than the four breakpoints the API accepts.
+     */
+    it("reads in each request exactly what the previous request wrote", async () => {
+      for (const callsPerRound of [1, 3, 16]) {
+        const messages: AgentMessage[] = [{ role: "system", content: "sys" }, { role: "user", content: "go" }];
+        let wrote = 0;
+        for (let round = 0; round < 6; round += 1) {
+          const body = await bodyFor(messages);
+          const ends: number[] = [];
+          let blocks = 0;
+          for (const message of body.messages as Array<{ content: unknown }>) {
+            // An unmarked string body is one block.
+            const content = typeof message.content === "string" ? [{}] : message.content as Array<{ cache_control?: unknown }>;
+            for (const block of content) {
+              blocks += 1;
+              if (block.cache_control !== undefined) ends.push(blocks);
+            }
+          }
+          expect(ends.at(-1)).toBe(blocks);
+          expect(ends.length + marked(body.system) + marked(body.tools)).toBeLessThanOrEqual(4);
+          if (wrote > 0) expect(ends[0]).toBe(wrote);
+          wrote = blocks;
+          const toolCalls = Array.from({ length: callsPerRound }, (_, index) => ({ id: `c${round}_${index}`, name: "read_file", arguments: { path: "a" } }));
+          messages.push({ role: "assistant", content: "", toolCalls });
+          for (const call of toolCalls) messages.push({ role: "tool", content: "contents", toolCallId: call.id, name: "read_file" });
+        }
+      }
     });
 
     it("never sends an empty cached system block, which the API rejects", async () => {
@@ -343,11 +376,10 @@ describe("Anthropic adapter", () => {
         { role: "user", content: "go" },
         { role: "assistant", content: "working", toolCalls: [{ id: "c1", name: "read_file", arguments: { path: "a" } }] },
         { role: "tool", content: "contents", toolCallId: "c1", name: "read_file" },
-        { role: "assistant", content: "done" },
       ]);
       const messages = body.messages as Array<{ content: Array<Record<string, unknown>> | string }>;
-      // Four messages: user, assistant(text+tool_use), user(tool_result), assistant. The rolling
-      // breakpoint lands on the second-to-last — the tool_result turn.
+      // Three messages: user, assistant(text+tool_use), user(tool_result). The rolling breakpoint
+      // lands on the last, the tool_result turn the next request will read.
       const carrier = messages[2].content as Array<Record<string, unknown>>;
       expect(carrier.map((block) => block.type)).toEqual(["tool_result"]);
       expect(carrier[0].cache_control).toEqual({ type: "ephemeral" });
@@ -371,8 +403,7 @@ describe("Anthropic adapter", () => {
       ]);
       const total = marked(body.tools) + marked(body.system)
         + (body.messages as Array<{ content: unknown }>).reduce((sum, message) => sum + (Array.isArray(message.content) ? marked(message.content) : 0), 0);
-      expect(total).toBeLessThanOrEqual(4);
-      expect(total).toBe(3);
+      expect(total).toBe(4);
     });
   });
 

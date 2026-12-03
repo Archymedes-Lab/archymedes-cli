@@ -33,6 +33,18 @@ type Budgets struct {
 	// ContextLimit is the model's window; past CompactAt of it, the conversation is compacted.
 	ContextLimit int
 	CompactAt    float64
+	// Meter, when set, is the session's spending cap: every model call is charged to it, and no
+	// call is made once it says the money is spent.
+	Meter Meter
+}
+
+// Meter counts what model calls cost against a cap (core/budget). Sub-agents share their
+// session's, so it must be safe to use from several runs at once.
+type Meter interface {
+	// Charge counts one call's usage on model.
+	Charge(model string, u Usage)
+	// Spent is why no further call may be made, or "" while money remains.
+	Spent() string
 }
 
 // The flow measures that keep tool running smooth on every provider: sizes are kept in characters
@@ -143,7 +155,12 @@ type run struct {
 	detector  *Detector
 	text      string
 	stuck     string
-	emitMu    sync.Mutex
+	// compactRetryAt is the conversation length before which compaction is not tried again,
+	// set when an attempt failed (see compactNow).
+	compactRetryAt int
+	// moneySpent is why the run stopped, when its spending cap did it.
+	moneySpent string
+	emitMu     sync.Mutex
 }
 
 // Run performs one run to its end.
@@ -160,7 +177,8 @@ func Run(ctx context.Context, req Request) Result {
 		req.Inbox.Open()
 	}
 	status, err := r.loop(ctx)
-	if status == BudgetExhausted && req.WrapUp != "" && ctx.Err() == nil {
+	// A run stopped by its money has none left for a closing call.
+	if status == BudgetExhausted && req.WrapUp != "" && ctx.Err() == nil && r.moneySpent == "" {
 		r.wrapUp(ctx)
 	}
 	result := Result{Status: status, Text: r.text, Messages: r.messages, Usage: r.usage, Steps: r.steps, Calls: r.calls, Err: err}
@@ -173,6 +191,8 @@ func Run(ctx context.Context, req Request) Result {
 		summary = r.stuck
 	case err != nil:
 		summary = err.Error()
+	case status == BudgetExhausted && r.moneySpent != "":
+		summary = r.moneySpent
 	case status == BudgetExhausted && summary == "":
 		summary = fmt.Sprintf("Stopped after %d steps and %d tool calls: the run's budget is spent.", r.steps, r.calls)
 	}
@@ -203,6 +223,7 @@ func withDefaults(b Budgets) Budgets {
 	if b.CompactAt > 0 {
 		d.CompactAt = b.CompactAt
 	}
+	d.Meter = b.Meter
 	// The per-step result budget tracks the resolved window unless it was set by hand, so the flow
 	// invariant holds even when ARCHYMEDES_CONTEXT_LIMIT makes the window small or large.
 	if b.MaxStepResultChars > 0 {
@@ -238,6 +259,12 @@ func (r *run) loop(ctx context.Context) (Status, error) {
 		r.foldInbox()
 		if r.steps >= r.budgets.MaxSteps || r.calls >= r.budgets.MaxToolCalls {
 			return BudgetExhausted, nil
+		}
+		if m := r.budgets.Meter; m != nil {
+			if why := m.Spent(); why != "" {
+				r.moneySpent = why
+				return BudgetExhausted, nil
+			}
 		}
 		r.maybeCompactBeforeCall(ctx)
 		r.steps++
@@ -376,12 +403,24 @@ func (r *run) maybeCompact(ctx context.Context, last Usage) {
 	r.compactNow(ctx, last.InputTokens+last.OutputTokens)
 }
 
+// compactRetryAfter is how many more messages must arrive before a failed compaction is tried again.
+const compactRetryAfter = 6
+
 func (r *run) compactNow(ctx context.Context, tokensBefore int) {
 	before := len(r.messages)
+	if before < r.compactRetryAt {
+		return
+	}
 	shorter, err := r.req.Compact(ctx, r.messages)
 	if err != nil || len(shorter) == 0 || len(shorter) >= before {
-		return // a compaction that failed leaves the conversation as it was; the provider will say if it is too long
+		// A compaction that failed leaves the conversation as it was; the provider will say if it
+		// is too long (callModel then compacts once more itself). It is not tried again at once:
+		// each attempt is a model call over most of the window, and a conversation over the
+		// threshold would otherwise make two of them around every step while the cause lasts.
+		r.compactRetryAt = before + compactRetryAfter
+		return
 	}
+	r.compactRetryAt = 0
 	r.messages = shorter
 	r.emit(Event{Type: EventCompaction, TokensBefore: tokensBefore, MessagesBefore: before, MessagesAfter: len(shorter)})
 	r.checkpoint()

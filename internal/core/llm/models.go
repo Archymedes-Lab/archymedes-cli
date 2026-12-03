@@ -66,7 +66,11 @@ func OpenModel(ctx context.Context, sel Selection, env Env, model string) (fanta
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p.Label, err)
 	}
-	return provider.LanguageModel(ctx, model)
+	opened, err := provider.LanguageModel(ctx, model)
+	if err != nil || p.Kind != KindOpenRouter {
+		return opened, err
+	}
+	return withPromptCache(opened, model), nil
 }
 
 // OpenRouterBase is OpenRouter's Chat Completions endpoint.

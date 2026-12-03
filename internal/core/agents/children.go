@@ -99,7 +99,7 @@ func (s *Session) startChild(turnCtx context.Context, spec spawnSpec) (*child, e
 		Brief: spec.brief, Fork: spec.fork, Background: spec.background, Model: spec.profile.Model,
 	}
 	ws := s.ws
-	if spec.background && !spec.profile.ReadOnly {
+	if spec.background && !spec.profile.ReadOnly && s.remote == nil {
 		dir, branch, err := s.addWorktree(t.ID)
 		if err != nil {
 			return nil, err
@@ -156,7 +156,7 @@ func (s *Session) runChild(ctx context.Context, c *child, history []fantasy.Mess
 	c.model = modelID
 	c.mu.Unlock()
 	mode := s.Mode()
-	catalog := tool.NewCatalog(roles.ToolsFor(c.profile, filterByMode(s.withDiagnostics(c.ws.Builtins()), mode), policy.CapabilitiesForMode(policy.Plan))...)
+	catalog := tool.NewCatalog(roles.ToolsFor(c.profile, filterByMode(s.builtins(c.ws), mode), policy.CapabilitiesForMode(policy.Plan))...)
 	var verify *gate.Gate
 	if !c.profile.ReadOnly && mode != policy.Plan {
 		verify = gate.New(s.cfg.TestFirst)

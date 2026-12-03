@@ -362,6 +362,9 @@ func TestConformDocumentReferences(t *testing.T) {
 // the guarded helpers (or the helper's name is added, with its own watchdog).
 func TestConformModelStreamsAreWatchdogGuarded(t *testing.T) {
 	guarded := map[string]bool{"streamOnce": true, "complete": true}
+	// A model that wraps another forwards Stream and hands the stream back to its caller, which is
+	// one of the two above: it reads nothing itself, so there is nothing of its own to guard.
+	forwards := map[string]bool{"promptcache.go:Stream": true}
 	fset := token.NewFileSet()
 	for path := range goSource(t) {
 		if !strings.Contains(filepath.ToSlash(path), "/core/") {
@@ -385,7 +388,7 @@ func TestConformModelStreamsAreWatchdogGuarded(t *testing.T) {
 				if !ok || sel.Sel.Name != "Stream" {
 					return true
 				}
-				if !guarded[fn.Name.Name] {
+				if !guarded[fn.Name.Name] && !forwards[filepath.Base(path)+":"+fn.Name.Name] {
 					t.Errorf("%s: %s() calls model.Stream directly; only streamOnce and complete wrap it in the idle watchdog. Route the stream through one of them.", filepath.Base(path), fn.Name.Name)
 				}
 				return true

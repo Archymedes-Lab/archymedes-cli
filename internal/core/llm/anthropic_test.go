@@ -135,8 +135,14 @@ func TestAnthropicRequestShapeAlternatesRolesAndPlacesCacheBreakpoints(t *testin
 		t.Fatalf("tool result and the next words should share the user turn: %v", last)
 	}
 	assistant := messages[1].(map[string]any)["content"].([]any)
-	if len(assistant) != 1 || assistant[0].(map[string]any)["cache_control"] == nil {
-		t.Fatalf("the empty text block must be dropped and the second-to-last message cached: %v", assistant)
+	if len(assistant) != 1 || assistant[0].(map[string]any)["cache_control"] != nil {
+		t.Fatalf("the empty text block must be dropped, and the assistant message carries no breakpoint: %v", assistant)
+	}
+	// The last message is cached (the next step reads it), and so is the one two back, where the
+	// previous request wrote; never a block in the middle of a message.
+	first := messages[0].(map[string]any)["content"].([]any)
+	if blocks[1].(map[string]any)["cache_control"] == nil || blocks[0].(map[string]any)["cache_control"] != nil || first[len(first)-1].(map[string]any)["cache_control"] == nil {
+		t.Fatalf("breakpoints belong on the last block of the last message and of the one two back: %v", messages)
 	}
 	system := seen["system"].([]any)[0].(map[string]any)
 	tools := seen["tools"].([]any)
@@ -213,5 +219,53 @@ func TestAnImageTravelsAsAnImageBlock(t *testing.T) {
 	src := content[1].(map[string]any)["source"].(map[string]any)
 	if src["media_type"] != "image/png" || src["data"] != "cG5n" {
 		t.Fatalf("source %v", src)
+	}
+}
+
+// breakpointEnds lists, for a request body, how many message blocks precede and include each
+// message-level cache breakpoint: the length of the cached prefix each one names.
+func breakpointEnds(body map[string]any) (ends []int, last int) {
+	count := 0
+	for _, m := range body["messages"].([]map[string]any) {
+		for _, b := range m["content"].([]map[string]any) {
+			count++
+			if b["cache_control"] != nil {
+				ends = append(ends, count)
+			}
+		}
+	}
+	return ends, count
+}
+
+// Invariants of the rolling breakpoints over a growing tool loop, for steps of 1 to 16 calls:
+// every request caches all of what it sends; each request names exactly the prefix the previous
+// one wrote (an exact hit, however many blocks a step added); and with system and tools the
+// request never carries more than the four breakpoints the API accepts.
+func TestAnthropicBreakpointsReadWhatThePreviousRequestWrote(t *testing.T) {
+	tools := []fantasy.Tool{fantasy.FunctionTool{Name: "read_file", InputSchema: map[string]any{"type": "object"}}}
+	for _, callsPerStep := range []int{1, 3, 16} {
+		prompt := fantasy.Prompt{fantasy.NewSystemMessage("be good"), fantasy.NewUserMessage("go")}
+		wrote := 0
+		for step := 0; step < 6; step++ {
+			body := anthropicRequest(fantasy.Call{Prompt: prompt, Tools: tools}, "m")
+			ends, total := breakpointEnds(body)
+			if len(ends) == 0 || ends[len(ends)-1] != total {
+				t.Fatalf("%d calls, step %d: the last block sent must be a breakpoint (ends %v of %d)", callsPerStep, step, ends, total)
+			}
+			if len(ends) > 2 {
+				t.Fatalf("%d calls, step %d: %d message breakpoints; with system and tools that is over the API's four", callsPerStep, step, len(ends))
+			}
+			if wrote > 0 && ends[0] != wrote {
+				t.Fatalf("%d calls, step %d: the previous request wrote a prefix of %d blocks, this one reads %v", callsPerStep, step, wrote, ends)
+			}
+			wrote = total
+			var calls, results []fantasy.MessagePart
+			for c := 0; c < callsPerStep; c++ {
+				id := fmt.Sprintf("t%d_%d", step, c)
+				calls = append(calls, fantasy.ToolCallPart{ToolCallID: id, ToolName: "read_file", Input: `{}`})
+				results = append(results, fantasy.ToolResultPart{ToolCallID: id, Output: fantasy.ToolResultOutputContentText{Text: "x"}})
+			}
+			prompt = append(prompt, fantasy.Message{Role: fantasy.MessageRoleAssistant, Content: calls}, fantasy.Message{Role: fantasy.MessageRoleTool, Content: results})
+		}
 	}
 }

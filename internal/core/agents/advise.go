@@ -72,7 +72,9 @@ func (s *Session) observe(rec *turnRecord, ev loop.Event) {
 				rec.turn.Edited = append(rec.turn.Edited, path)
 			}
 			rec.mu.Unlock()
-			s.noteEdit(rec, ev.ToolCallID, editOf(s.cfg.Root, path, ev.ToolName, args))
+			if s.remote == nil { // the notes read the file as it is on this machine
+				s.noteEdit(rec, ev.ToolCallID, editOf(s.cfg.Root, path, ev.ToolName, args))
+			}
 		}
 	}
 }

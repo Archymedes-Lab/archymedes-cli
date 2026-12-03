@@ -24,6 +24,7 @@ does not have yet (see [Which engine runs](#which-engine-runs)).
 | [Tools](TOOLS.md) | Everyone, and role authors | Every tool the model can call: arguments, what it may change, when it asks |
 | [Sub-agents](SUBAGENTS.md) | People delegating work, and role authors | Roles, foreground and background runs, fork modes, worktrees, waiting, following up, restart safety, writing your own role |
 | [Editors and ACP](EDITORS.md) | People using Friday from an editor | `friday acp`, what an editor sees, the `_archymedes/*` extension |
+| [System map](SYSTEM_MAP.md) | Contributors | The whole system on one page: every program, a request from key press to reply, what is on disk, prompt caching, where tokens and time go, and the costs not yet removed |
 | [Architecture](ARCHITECTURE.md) | Contributors | Packages and layering, a turn from request to reply, threads on disk, concurrency, the provider layer, design decisions and the research behind them |
 | [Protocol reference](PROTOCOL.md) | Contributors and client authors | Every ACP method and extension event the engine speaks, with examples |
 | [Extending the engine](EXTENDING.md) | Contributors | Adding a tool, a role, a provider or a method; porting a TypeScript feature; tests and guards |

@@ -859,3 +859,36 @@ func TestASideQuestionIsAnsweredWithoutJoiningTheConversation(t *testing.T) {
 		t.Fatal("an empty side question was asked")
 	}
 }
+
+// A deferred tool found in one turn is still sent in the next: every turn of a conversation sends
+// the same tool list unless something new is loaded, so the provider's cached prefix (which starts
+// with the tools) survives the turn boundary and the model does not search for the tool again.
+func TestADeferredToolLoadedInOneTurnIsSentInTheNext(t *testing.T) {
+	var sent [][]string
+	h := newHarness(t, t.TempDir(), policy.Build, func(model string, call fantasy.Call) reply {
+		if model != "big" {
+			return reply{text: "title"}
+		}
+		var names []string
+		for _, tl := range call.Tools {
+			names = append(names, tl.GetName())
+		}
+		sent = append(sent, names)
+		if len(sent) == 1 {
+			return reply{calls: [][2]string{{"tool_search", `{"query":"git log history commits"}`}}}
+		}
+		return reply{text: "done"}
+	})
+	s := h.create()
+	s.Prompt(context.Background(), s.Accept(), "one")
+	s.Prompt(context.Background(), s.Accept(), "two")
+	if len(sent) != 3 {
+		t.Fatalf("expected 3 main-model calls, got %d", len(sent))
+	}
+	if slices.Contains(sent[0], "git_log") || !slices.Contains(sent[1], "git_log") {
+		t.Fatalf("git_log should be deferred, then loaded by the search: %v then %v", sent[0], sent[1])
+	}
+	if !slices.Equal(sent[1], sent[2]) {
+		t.Fatalf("the next turn must send the tool list the last one ended with:\n%v\n%v", sent[1], sent[2])
+	}
+}

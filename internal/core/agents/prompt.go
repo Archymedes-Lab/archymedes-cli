@@ -69,6 +69,16 @@ func projectInstructions(root string) string {
 }
 
 func (s *Session) environment(model string) string {
+	if s.remote != nil {
+		return strings.Join([]string{
+			"Environment:",
+			"- Project root: " + s.remote.Root + " (in the sandbox " + s.remote.Label() + ")",
+			"- Platform: linux (a sandbox, not the person's machine)",
+			"- Today: " + time.Now().Format("2006-01-02"),
+			"- Model: " + model,
+			"- " + tools.RemoteGuidance,
+		}, "\n")
+	}
 	branch, _ := s.gitIn(s.cfg.Root, "rev-parse", "--abbrev-ref", "HEAD")
 	lines := []string{
 		"Environment:",

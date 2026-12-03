@@ -210,6 +210,20 @@ describe("OpenAI agent adapter prompt caching", () => {
     expect(messages[1].content).toEqual([{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }]);
   });
 
+  it("asks OpenRouter to cache the whole request for Claude, and only for Claude on OpenRouter", async () => {
+    const bodyOf = async (model: string, baseURL?: string) => {
+      const { bodies, call } = capture();
+      await new OpenAIAgentTurnProvider({ apiKey: "sk", model, ...(baseURL ? { baseURL } : {}) }, call).complete(request);
+      return bodies[0];
+    };
+    const openRouter = "https://openrouter.ai/api/v1";
+    expect((await bodyOf("anthropic/claude-sonnet-4.6", openRouter)).cache_control).toEqual({ type: "ephemeral" });
+    expect((await bodyOf("~anthropic/claude-sonnet-latest", openRouter)).cache_control).toEqual({ type: "ephemeral" });
+    for (const [model, base] of [["openai/gpt-5", openRouter], ["google/gemini-2.5-pro", openRouter], ["anthropic/claude-sonnet-4.6", "https://example.test/v1"], ["gpt-5.6-terra", undefined]] as const) {
+      expect(await bodyOf(model, base)).not.toHaveProperty("cache_control");
+    }
+  });
+
   it("sends no breakpoints to OpenAI itself, and keeps the request prefix byte-stable across turns", async () => {
     const { bodies, call } = capture();
     const provider = new OpenAIAgentTurnProvider({ apiKey: "sk", model: "gpt-5.6-terra" }, call);

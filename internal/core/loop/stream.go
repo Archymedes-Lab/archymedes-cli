@@ -111,6 +111,9 @@ func (r *run) callModel(ctx context.Context, tools []*tool.Tool) (stepResult, er
 		if err == nil || ctx.Err() != nil || streamed {
 			if err == nil {
 				r.usage.Add(step.usage)
+				if m := r.budgets.Meter; m != nil {
+					m.Charge(r.req.Model.Model(), step.usage)
+				}
 				usage := step.usage
 				r.emit(Event{Type: EventModelTurn, Iteration: r.steps, Model: r.req.Model.Model(), ToolCallCount: len(step.calls), Usage: &usage})
 			}
@@ -183,7 +186,11 @@ func (r *run) streamOnce(parent context.Context, tools []*tool.Tool) (step stepR
 	var silent atomic.Bool
 	watchdog := time.AfterFunc(r.idleLimit(), func() { silent.Store(true); cancel() })
 	defer watchdog.Stop()
+	// A reply arrives as thousands of small pieces: they are gathered in builders (appending to a
+	// string copies everything so far each time) and become the step's text however this returns.
+	var text, reasoning strings.Builder
 	defer func() {
+		step.text, step.reasoning = text.String(), reasoning.String()
 		if silent.Load() && parent.Err() == nil {
 			err = errSilent
 		}
@@ -208,11 +215,11 @@ func (r *run) streamOnce(parent context.Context, tools []*tool.Tool) (step stepR
 		case fantasy.StreamPartTypeTextDelta:
 			if part.Delta != "" {
 				streamed = true
-				step.text += part.Delta
+				text.WriteString(part.Delta)
 				r.emit(Event{Type: EventDelta, Iteration: r.steps, Text: part.Delta})
 			}
 		case fantasy.StreamPartTypeReasoningDelta:
-			step.reasoning += part.Delta
+			reasoning.WriteString(part.Delta)
 		case fantasy.StreamPartTypeToolInputStart:
 			compose.start(part.ID, part.ToolCallName)
 		case fantasy.StreamPartTypeToolInputDelta:
@@ -280,12 +287,22 @@ type composer struct {
 }
 
 type composing struct {
-	index   int
-	name    string
-	input   string
+	index int
+	name  string
+	// input is the arguments so far, kept only until the subject is found; chars counts them all.
+	input   strings.Builder
+	chars   int
 	subject string
 	sent    time.Time
+	// scanned is how much of input the last search for a subject covered.
+	scanned int
 }
+
+// subjectScanEvery is how much more must arrive before the arguments are searched for a subject
+// again once the first few pieces held none. Searching on every piece is quadratic in the size of
+// the call: a long write_file whose content comes before its path was searched whole thousands of
+// times.
+const subjectScanEvery = 4096
 
 const composeEvery = 400 * time.Millisecond
 
@@ -304,11 +321,16 @@ func (c *composer) delta(id, text string) {
 	if call == nil {
 		return
 	}
-	call.input += text
+	call.chars += len(text)
 	changed := false
 	if call.subject == "" {
-		if m := subjectField.FindStringSubmatch(call.input); m != nil {
-			call.subject, changed = m[1], true
+		call.input.WriteString(text)
+		if n := call.input.Len(); n <= subjectScanEvery || n-call.scanned >= subjectScanEvery {
+			call.scanned = n
+			if m := subjectField.FindStringSubmatch(call.input.String()); m != nil {
+				call.subject, changed = m[1], true
+				call.input.Reset() // found: nothing more of the arguments is needed here
+			}
 		}
 	}
 	c.send(call, changed)
@@ -320,5 +342,5 @@ func (c *composer) send(call *composing, force bool) {
 		return
 	}
 	call.sent = now
-	c.r.emit(Event{Type: EventCompose, Iteration: c.r.steps, Index: call.index, ToolName: call.name, Subject: call.subject, Chars: len(call.input)})
+	c.r.emit(Event{Type: EventCompose, Iteration: c.r.steps, Index: call.index, ToolName: call.name, Subject: call.subject, Chars: call.chars})
 }

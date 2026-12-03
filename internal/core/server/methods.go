@@ -117,7 +117,7 @@ func (s *Server) newSession(ctx context.Context, params json.RawMessage, resume 
 	env := s.env()
 	provider, model := s.opts.Provider, s.opts.Model
 	if resume {
-		if store, err := thread.Open(cwd, firstNonEmpty(p.SessionID, "latest")); err == nil {
+		if store, err := thread.OpenAny(cwd, firstNonEmpty(p.SessionID, "latest")); err == nil {
 			if meta, err := store.Meta(); err == nil && provider == "" {
 				provider, model = meta.Provider, firstNonEmpty(model, meta.Model)
 			}
@@ -680,7 +680,7 @@ func (s *Server) sessionList(params json.RawMessage) (any, error) {
 	}
 	_ = json.Unmarshal(params, &p)
 	out := []any{}
-	for _, summary := range thread.List(firstNonEmpty(p.Cwd, s.opts.Cwd), 50) {
+	for _, summary := range thread.ListAny(firstNonEmpty(p.Cwd, s.opts.Cwd), 50) {
 		out = append(out, map[string]any{"id": summary.ID, "title": summary.Title, "updatedAt": summary.UpdatedAt.UnixMilli(), "openElsewhere": false})
 	}
 	return out, nil

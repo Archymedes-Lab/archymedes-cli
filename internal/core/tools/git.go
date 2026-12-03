@@ -15,6 +15,9 @@ const gitMaxChars = 20_000
 
 // git runs a read-only git command in the root. Arguments never reach a shell.
 func (w *Workspace) git(ctx context.Context, args ...string) (string, error) {
+	if w.gitVia != nil {
+		return w.gitVia(ctx, append([]string{"--no-pager", "-c", "color.ui=never"}, args...))
+	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "color.ui=never"}, args...)...)
 	cmd.Dir = w.Root
 	var out, stderr bytes.Buffer
