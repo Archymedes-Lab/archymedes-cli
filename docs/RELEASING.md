@@ -55,23 +55,26 @@ code.
 
 ## Publish
 
-The binary packages first, so the main package never names a version npm does not have:
+Reuse the Linux CI artifact from the successful release commit. It contains the six platform
+packages and the CLI archive that passed the clean-install check. From this checkout at that commit,
+run the staging command with the extracted artifact directory. Omit the path when the verified
+outputs are already in `artifacts/`.
 
 ```bash
-for p in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-arm64 win32-x64; do
-  npm publish artifacts/npm/friday-$p --access public
-done
-npm publish ./artifacts/archymedes-friday-<version>.tgz --access public
+bun run release:stage /path/to/extracted-artifact
 ```
 
-The `./` matters: without it npm reads `artifacts/archymedes-friday-…` as a GitHub repository.
-
-Publish the archive `release:check` verified; do not build it again in between.
+Use an npm CLI with `npm stage` support and sign in as a package maintainer. The command skips live
+versions, reuses matching staged versions, and stages the platform packages before the verified CLI
+archive. In npmjs.com's **Staged Packages** tab, add every staged package for this version to the
+same batch and approve it once. Batch approval must be enabled on the maintainer's account.
+[npm batch approval instructions](https://docs.npmjs.com/staged-publishing/#approve-or-reject-staged-packages-in-batches)
 
 ## After
 
-1. In a new folder: `npm install -g @archymedes/friday@<version>`, then `friday --version` and
-   `friday --help`.
+1. Verify that all seven versions are public. In a new folder, run
+   `bun add @archymedes/friday@<version>`, then run `bun run friday --version` and
+   `bun run friday --help`.
 2. Tag the release commit with its notes, and push the tag:
    `git tag -a v<version> -F <notes>`, then `git push origin v<version>`. The notes are the
    tracker's release entry, as a list of what changed for people.

@@ -33,6 +33,7 @@
     "bench:speed:go": "go test -run xxx -bench . -benchtime 200x ./internal/tui",
     "verify:package": "bun run tooling/build/build-go.ts --host && bun run tooling/build/verify-package.ts",
     "release:check": "bun run check && bun run verify:package",
+    "release:stage": "bun run tooling/build/stage-release.ts",
     "recheck": "bun run tooling/check/recheck.ts",
     "build:go": "bun run tooling/build/build-go.ts",
     "test:go": "go test ./..."
